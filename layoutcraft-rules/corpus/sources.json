@@ -1,0 +1,102 @@
+{
+  "OP": [
+    "OpenPE 全板布线总规则 §1、§2 与尺度验收",
+    "docs/OpenPE-baseline.md",
+    "项目约定。线段角度容差 0.2° 取自旧版验收夹具。"
+  ],
+  "LC": [
+    "LayoutCraft 工程约定",
+    "docs/policy.md",
+    "本库建议或用户明确的要求，无默认外部物理阈值。"
+  ],
+  "KC": [
+    "KiCad 10.0 PCB Editor",
+    "https://docs.kicad.org/10.0/en/pcbnew/pcbnew.html#custom_design_rules",
+    "按实际启用的原生规则解释结果。"
+  ],
+  "CASE": [
+    "pcbx 旋转焊盘及层禁区案例",
+    "https://github.com/CK20000/pcbx/tree/2572cedea7e9d1c6d89b925c1985bf997770f52c/knowledge/cases",
+    "CASE-018、019，采用案例思路，未采用其经验阈值。"
+  ],
+  "TS": [
+    "tscircuit 铜孔间距复现",
+    "https://github.com/tscircuit/tscircuit-autorouter/blob/a663b5945bef98c0cc0fe20a7ead2ad60b6f84e0/docs/repros/pipeline9-t113-hdmi-ddc-via-spacing.md",
+    "同网孔也需检查，间距由订单决定。"
+  ],
+  "KH": [
+    "kicad-happy 参考面测试",
+    "https://github.com/aklofas/kicad-happy/blob/84dd153ff6bb4f9489d8d2d1876bdc94b338bda1/tools/tests/test_pcb_return_path_reference.py",
+    "识别开槽和参考填充。投影仅为几何代理。"
+  ],
+  "FAB": [
+    "JLCPCB 工艺能力表",
+    "https://jlcpcb.com/capabilities/Capab",
+    "分清层数、铜厚和特种工艺。订单优先。"
+  ],
+  "WAY": [
+    "PCBWay 能力表",
+    "https://www.pcbway.com/capabilities.html",
+    "按订单与板厂确认选择。"
+  ],
+  "TI_B": [
+    "TI LM62435-Q1 数据手册 §11.1",
+    "https://www.ti.com/lit/ds/symlink/lm62435-q1.pdf#page=44",
+    "Buck 输入环路、SW、散热及反馈。其他料号须核对。"
+  ],
+  "TI_D": [
+    "TI DRV8316C-Q1 布局指南",
+    "https://www.ti.com/lit/ds/symlink/drv8316c-q1.pdf#page=83",
+    "针对该驱动器的电容放置建议。"
+  ],
+  "TI_E": [
+    "TI SLVAEX9B §2",
+    "https://www.ti.com/lit/an/slvaex9b/slvaex9b.pdf#page=3",
+    "TVS 与接口、保护路径。"
+  ],
+  "TI_H": [
+    "TI SLLA653 Layout Guidelines",
+    "https://www.ti.com/document-viewer/lit/html/SLLA653/GUID-A4F1CD83-9D39-45B1-B7A5-0E03429E4305",
+    "TUSB564-Q1 高速对。不得跨器件照搬数值。"
+  ],
+  "TI_C": [
+    "TI TCAN1044A-Q1 布局建议",
+    "https://www.ti.com/lit/ds/symlink/tcan1044a-q1.pdf#page=25",
+    "节点及端接须按网络拓扑解释。"
+  ],
+  "ST": [
+    "ST AN2867 §7",
+    "https://www.st.com/resource/en/application_note/cd00221665.pdf#page=45",
+    "晶振和外围件。距离和凸包仅是可测代理。"
+  ],
+  "ADI": [
+    "ADI 混合信号布局指南",
+    "https://www.analog.com/en/resources/analog-dialogue/articles/what-are-the-basic-guidelines-for-layout-design-of-mixed-signal-pcbs.html",
+    "分区、去耦和回流。具体器件资料优先。"
+  ],
+  "K45": [
+    "KiCad 走线方向构造与转角代价",
+    "https://github.com/KiCad/kicad-source-mirror/blob/776015ddfbd142445c0df4c06d9bddf3d603653b/libs/kimath/src/geometry/direction_45.cpp#L24",
+    "算法参考。"
+  ],
+  "KA": [
+    "KiCad 10.0.8 转角检查前置条件",
+    "https://github.com/KiCad/kicad-source-mirror/blob/10.0.8/pcbnew/drc/drc_test_provider_track_angle.cpp#L55-L67",
+    "不把原生零错误推断为所有角度通过。"
+  ],
+  "FR": [
+    "Freerouting AngleRestriction",
+    "https://github.com/freerouting/freerouting/blob/79d9e32953c5837dc83e9ceb981880c1f4eaaa02/src/main/java/app/freerouting/board/model/structure/AngleRestriction.java",
+    "角度选项参考，未复制实现。"
+  ],
+  "DUID": [
+    "kicad-druid 工艺参数与测试板",
+    "https://github.com/Cimos/kicad-druid/blob/8af046d6a1839320a360a4b6790ac11eb27a78ae/README.md",
+    "参数档位与夹具项目分离。"
+  ],
+  "PCBX": [
+    "pcbx 硬规则知识库",
+    "https://github.com/CK20000/pcbx/blob/2572cedea7e9d1c6d89b925c1985bf997770f52c/knowledge/hard_rules.yaml",
+    "来源、过程和板级验收分开。"
+  ]
+}

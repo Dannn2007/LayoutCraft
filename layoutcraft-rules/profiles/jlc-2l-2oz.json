@@ -1,0 +1,17 @@
+{
+  "name": "JLCPCB · 2 层 2 oz · 常规线宽线距参考",
+  "layers": 2,
+  "notes": "只适用于已确认对应铜厚的普通走线。内外层铜厚不同时不可整板套用。未覆盖阻焊、孔径、线圈、特殊工艺或 BGA 例外。",
+  "bindings": [
+    {
+      "id": "DFM-001",
+      "limit": 0.16,
+      "basis": "JLCPCB Capab / Min. track width and spacing / 2L 2oz 常规线"
+    },
+    {
+      "id": "DFM-002",
+      "limit": 0.16,
+      "basis": "JLCPCB Capab / Min. track width and spacing / 2L 2oz 常规线"
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "name": "四层样板 · 量测演示",
+  "notes": "这里只验证量测和合同动作。示例预算未经生产核准。",
+  "layers": 4,
+  "conditions": {
+    "fast_edge": true
+  },
+  "bindings": [
+    {
+      "id": "GND-001",
+      "net": "/GND",
+      "layer": "In1.Cu",
+      "basis": "样板 four-layer.json 的 plane_nets"
+    },
+    {
+      "id": "GND-002",
+      "net": "/IN1",
+      "layer": "In1.Cu",
+      "return_net": "/GND",
+      "limit": 0.9,
+      "basis": "演示覆盖率，不代表阻抗验收"
+    },
+    {
+      "id": "PWR-001",
+      "net": "/GND",
+      "limit": 0.35,
+      "basis": "样板 four-layer.json 的 net_widths_mm"
+    },
+    {
+      "id": "PWR-005",
+      "pads": [
+        "J1.1",
+        "R1.2",
+        "C1.1",
+        "C1.2",
+        "J1.2"
+      ],
+      "limit": 20,
+      "basis": "滤波回路几何演示，非 Buck 实际工况"
+    },
+    {
+      "id": "GND-009",
+      "net": "/GND",
+      "limit": 2,
+      "basis": "样板 four-layer.json 的 plane_thermal"
+    },
+    {
+      "id": "VIA-006",
+      "net": "/IN1",
+      "limit": 0,
+      "promote_when": "fast_edge",
+      "basis": "示例输入网禁止跨层"
+    },
+    {
+      "id": "VIA-005",
+      "limit": 0.25,
+      "basis": "演示的钻孔间距"
+    },
+    {
+      "id": "PAD-001",
+      "basis": "本例未授权盘中孔"
+    },
+    {
+      "id": "PLC-003",
+      "refs": [
+        "J1"
+      ],
+      "angles": [
+        90
+      ],
+      "basis": "本例固定接口朝向"
+    },
+    {
+      "id": "GEO-010",
+      "net": "/IN1",
+      "layers": [
+        "F.Cu"
+      ],
+      "basis": "本例仅允许正面"
+    },
+    {
+      "id": "STYLE-001",
+      "axis": "y",
+      "refs": [
+        "J1",
+        "J2"
+      ],
+      "limit": 0.1,
+      "basis": "本例接口对齐偏好"
+    },
+    {
+      "id": "PWR-003",
+      "target": "/GND",
+      "basis": "示意待补压降实测"
+    }
+  ]
+}
