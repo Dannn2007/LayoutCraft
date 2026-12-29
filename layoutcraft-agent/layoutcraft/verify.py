@@ -115,13 +115,16 @@ def verify(sch, pcb, design, candidate, copper, out, domain=Path(".")):
     check(report.get("source")==pcb.name,"unexpected_drc_source")
     from .rulebook import postflight
     rules=postflight(pcb,design,out/"rules",domain,copper)
-    if design.get("protected_version") and rules["verdict"]=="PASS":
+    # For P0 also audit joint checks if the standard rules passed but the
+    # independent MCU overlay failed. Keep that failure in the strict verdict.
+    check_joint = rules["verdict"]=="PASS" or (design.get("review_evidence") and "joint" in rules)
+    if design.get("protected_version") and check_joint:
         from .protection import mechanical
         actual=mechanical(design,dict(size=candidate["size"],poses={r:x["pose"] for r,x in readback["items"].items()}))
         rules["joint"]["mechanical"]=actual
         check(not actual["clustered"],"support_distribution")
         if "mechanical" in candidate:check(actual==candidate["mechanical"],"mechanical_readback")
-    if design.get("power") and rules["verdict"]=="PASS":
+    if design.get("power") and check_joint:
         m=rules["joint"]["power_copper"]
         pd=rules["joint"].get("pdn")
         ground=[z for z in local if pd and z["net"]==pd["reference"]]

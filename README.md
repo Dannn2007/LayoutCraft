@@ -1,8 +1,23 @@
 # LayoutCraft
 
-**第一阶段 · v0.32**　面向大语言模型的 KiCad PCB 布局布线框架。
+**面向大语言模型的 KiCad PCB 布局布线框架**　·　第四阶段公开快照
 
-LayoutCraft 以已核对的原理图、封装映射和设计约束为输入。模型负责判断电路功能、提出布局方案、选择需要重排的模块和网络。程序执行几何计算、布线、读回和复核。目标是交付工程师可以继续编辑和验证的 KiCad PCB。
+从已验收的原理图开始，模型可以提出机电方案、摆放器件，在布线受阻后重排功能组，并从已有铜线继续工作。每次尝试保留独立快照，便于比较和回退。
+
+[快速运行](#本地运行) · [评审与续布指南](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [第一阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/6d0369137cad0cc1aac43ed480488b29a3ebdea4)
+
+## 这次更新
+
+- **评审驱动**。模型查看文字化空间网表、分层字符地图、堵塞焊盘和连接证据，决定下一步如何修改。程序负责几何计算、执行和独立读回。
+- **模块重排与器件微调**。同一次提案可以移动整个功能组，再调整组内个别器件。续布前可以预览受影响的网络。
+- **可回溯的局部修复**。从已有作业派生分支，保留未受影响的铜线，比较修复前后的连接和供电路径，选定可继续编辑的 KiCad 文件。
+- **KiCad 原生调长**。在单独的复审模式下，仅开放指定网络的单线调长，按实际端点复量两种插向。此模式不提供整板重布工具。
+
+### 一次实际调长
+
+![同一尺度下 USB 顶层铜线调长前后对照](docs/stm32-usb-tuning.png)
+
+在这个已布通的 STM32 USB 案例中，DeepSeek 选择了两处局部调长，只有一条网络的走线几何变化。两种插向中较大的长度差由 3.894 mm 降至 2.030 mm，另一插向的长度差由 0.193 mm 增至 1.671 mm。两个图案都没有补足目标长度。[案例记录](docs/stm32-usb.md)列出了实际补长、线距变化和未验证项。
 
 ## 工作流程
 
@@ -12,6 +27,8 @@ LayoutCraft 以已核对的原理图、封装映射和设计约束为输入。�
 | 方案与布局 | 评估板框、叠层和机械约束，通过文本空间网表检查候选 | [engineering](layoutcraft-agent/layoutcraft/engineering.py) · [views](layoutcraft-agent/layoutcraft/views.py) |
 | 模块调整 | 选择模块、移动器件、尝试旋转和局部重排 | [chief](layoutcraft-agent/layoutcraft/chief.py) · [modules](layoutcraft-agent/layoutcraft/modules.py) |
 | 布线与返工 | 执行搜索，保留可复用的铜线，处理局部冲突 | [router](layoutcraft-agent/layoutcraft/router.py) · [incremental](layoutcraft-agent/layoutcraft/incremental.py) |
+| 评审与续布 | 记录分支、检查失败现场、保护未变铜线、评审后交付 | [review_session](layoutcraft-agent/layoutcraft/review_session.py) · [review_repair](layoutcraft-agent/layoutcraft/review_repair.py) |
+| 原生调长 | 限制调长区域、调用 PCB 编辑器、复量实际端点路径 | [review_tuning](layoutcraft-agent/layoutcraft/review_tuning.py) · [review_paths](layoutcraft-agent/layoutcraft/review_paths.py) |
 | 验收 | 对比候选、复核关键网络和电气几何指标，检查 KiCad 成品 | [challenge](layoutcraft-agent/layoutcraft/challenge.py) · [verify](layoutcraft-agent/layoutcraft/verify.py) |
 
 规则库包含 150 条规则记录，覆盖布线几何、回流、供电以及制造约束等。部分项目需要人工确认。详见[规则目录](layoutcraft-rules/corpus/rules.txt)、[适用范围](layoutcraft-rules/docs/policy.md)和[来源](layoutcraft-rules/corpus/sources.json)。
@@ -23,15 +40,28 @@ LayoutCraft 以已核对的原理图、封装映射和设计约束为输入。�
 从仓库根目录进入已准备好的 Python 环境，执行以下命令。
 
 ```sh
-python3 -m pip install numpy scipy 'shapely>=2,<3' pymupdf
+python3 -m pip install numpy scipy 'shapely>=2,<3' pymupdf 'mcp>=1.28,<2'
 cd layoutcraft-agent
 python3 -B -m layoutcraft design --help
+python3 -B -m layoutcraft.review_run --help
 python3 -B -m unittest discover -v
 ```
 
 如果 KiCad 位于非默认目录，请按实际安装设置 `KICAD_CLI`、`KICAD_PYTHON` 和 `KICAD_FOOTPRINT_DIR`。默认路径见 [project.py](layoutcraft-agent/layoutcraft/project.py)。
 
-### 单模型设计
+### 评审驱动的整板设计
+
+本仓库提供两种入口。新增的 [review_run](layoutcraft-agent/layoutcraft/review_run.py) 通过 Claude Code 和 MCP 运行配置好的 DeepSeek 模型。下方的 design 命令保留第一阶段的通用 API 和纯内核路径。
+
+准备独立的单页原理图，确认本机 KiCad 可用且封装能解析。先阅读[配置、权限和数据范围](docs/review.md)，再在 layoutcraft-agent 目录中运行。调用云端模型会发送电路信息并可能计费。
+
+```sh
+python3 -B -m layoutcraft.review_run "$BOARD" runs/review-01 --seconds 1200
+```
+
+检查输出目录中的 selection.json、delivery/ 和已选作业的验证报告。只有模型实际选版后才有交付文件。设计失败时，保留 jobs/ 和 evidence/，可按[续布步骤](docs/review.md)选择旧作业继续。
+
+### 通用 API 单模型设计
 
 将 `BOARD` 指向自己的 KiCad 原理图，保持项目子页和自定义封装可用。使用兼容 Chat Completions 的服务时，设置下列环境变量。
 
@@ -66,6 +96,6 @@ python3 -B -m layoutcraft design "$BOARD" \
 
 ## 发布范围与验证边界
 
-此快照保留第一阶段 v0.32 的模型接口、执行器、规则库和一组独立的合成测试。历史板级案例、原始设计文件、模型密钥、运行日志和后续阶段的工具均未随附。规则说明中的历史样板用于交代来源。
+公开内容包括框架源码、PCB 规则库、90 项自包含测试和一份匿名案例摘要。原始板文件、模型会话、运行目录、凭证和依赖这些资料的回放测试留在本地。请勿将自己的运行目录或模型配置提交到公开仓库。
 
-发布检查覆盖命令行入口与 46 项合成测试。真实项目仍需逐板做原理图一致性、设计规则、机械配合和电气实测。软件检查通过不能证明实物的信号完整性、温升或可靠性。
+公开测试覆盖模块变换、冻结铜线、版本校验、MCU 与晶振约束、调长范围和权限等。测试不调用外部模型，无法代替真实板的电气、机械与装配验证。原生调长适配器当前依赖 macOS 图形会话与 KiCad 10，详见[使用边界](docs/review.md)。

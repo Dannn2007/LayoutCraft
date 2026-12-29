@@ -99,6 +99,9 @@ class Space:
         holes=[]
         diameter,drill=d["c"].get("via_nm",[VIA,DRILL])
         self.radius=radius=diameter//2
+        from .mcu_rules import regions
+        for ref,rect in regions(d,cand):
+            holes.append((box(*rect),diameter/2,"MCU-BODY-NO-VIA:"+ref))
         rad=self.width/2
         # Reserve 1 um beyond the contractual distance for shape tessellation.
         gap=p["track_gap"]+1000
@@ -328,6 +331,13 @@ def bevel(tracks,vias,allowed,maximum=500000,tolerance_nm=0):
 def route_one(space,group,plane,thermal,deadline,attempt):
     net=space.net
     tracks=[]
+    seeded=getattr(space,"plane_seed",None)
+    if plane and seeded and not thermal:
+        from .review_planes import islands
+        tracks,points,covered=islands(space,group,seeded)
+        space.new_vias.extend(points)
+        group=[q for i,q in enumerate(group) if i not in covered or q["plated"]]
+        space.stats["seeded_plane_contacts"]+=len(points)
     if plane:
         plated=[q for q in group if q["plated"]]
         # Back-side thermal lands can already reach an internal plane via
@@ -336,7 +346,13 @@ def route_one(space,group,plane,thermal,deadline,attempt):
             q["ref"]==h["ref"] and q["pin"]==h["pin"] and any(
                 z in h["copper"] and s.intersects(h["copper"][z]) for z,s in q["copper"].items())
             for h in plated)]
-    groups=[space.terminals(p) for p in group]
+    groups=[]
+    for pad in group:
+        try:
+            groups.append(space.terminals(pad))
+        except NoRoute as exc:
+            exc.blocked_pad=[pad["ref"],pad["pin"]]
+            raise
     if not plane and getattr(space,"wave",False):
         # A composite exposed pad may include top/bottom lands and several
         # plated holes. Only union actual same-face copper overlaps.
@@ -377,11 +393,12 @@ def route_one(space,group,plane,thermal,deadline,attempt):
             tracks.append([net,a[2],list(start),list(end),space.width])
         return used
     if plane:
-        ends=[]
+        ends=[((x//space.step,y//space.step,0),0) for x,y in space.new_vias]
         if space.share:
             for hole in plated:
                 try:ends.extend((node,0) for node in space.terminals(hole) if node[2]==0)
                 except NoRoute:pass
+        waiting=[]
         for q,starts in zip(group,groups):
             if q["plated"]:continue
             shared=False
@@ -406,11 +423,38 @@ def route_one(space,group,plane,thermal,deadline,attempt):
                         if shared:break
                     if shared:break
             if shared:continue
-            path=search(space,starts,set(),deadline,False,attempt,True)
+            try:
+                path=search(space,starts,set(),deadline,False,attempt,True)
+            except NoRoute as exc:
+                exc.blocked_pad=[q["ref"],q["pin"]]
+                exc.earlier_plane_vias=len(space.new_vias)
+                if space.share and not thermal and getattr(space,"retry_shared",False):
+                    waiting.append((starts,exc))
+                    continue
+                raise
             emit(path)
             drill(path[-1])
             if space.share:
                 ends.extend([(path[-1],0),(path[0],dist(path[0],path[-1])*space.step)])
+        # Retry a trapped pad after the other same-net plane contacts exist.
+        # Only terminate at a real plated pad or already drilled via. Restrict
+        # the entire detour, not just its straight-line span.
+        for starts,failure in waiting:
+            goals={tip for tip,used in ends if used==0 and any(
+                tip[2]==s[2] and dist(s,tip)*space.step<=space.plane_reach for s in starts)}
+            if not goals:raise failure
+            try:
+                path=search(space,starts,goals,deadline,False,attempt)
+            except NoRoute:
+                raise failure
+            if sum(dist(a,b)*space.step for a,b in zip(path,path[1:]))>space.plane_reach:
+                raise failure
+            if len(path)>1:
+                seg=LineString([space.xy(node) for node in path])
+                if any(t[1]==path[0][2] and seg.intersection(LineString(t[2:4])).length>0 for t in tracks):
+                    raise failure
+                emit(path)
+            space.stats["shared_plane_recoveries"]+=1
         if len(space.new_vias)<thermal:raise NoRoute("PLANE-THERMAL-VIAS",net)
     else:
         tree=set(groups.pop(0 if getattr(space,"main_first",False) else attempt%len(groups)))
@@ -459,7 +503,7 @@ def require_report(d,cand,report,version):
             or report["report_hash"]!=digest({k:v for k,v in report.items() if k!="report_hash"})):
         raise ValueError("Stale or failed pre-route report")
 
-def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),urgent=()):
+def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),urgent=(),*,resume=None,negotiate=False,reuse=None):
     require_report(d,cand,report,version)
     c=d["c"]
     groups=defaultdict(list)
@@ -474,7 +518,9 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
     dense=bool(d.get("regional") and step<=100000 and (len(allpads)>=100 or pin_bank))
     stats=Counter()
     exits=[]
-    if d.get("joint") and step<=100000:
+    # A continuation starts with physical obstacles, never soft reservations
+    # guessed for the original empty board.
+    if resume is None and d.get("joint") and step<=100000:
         for pad in allpads:
             r,n=pad["ref"],pad["net"]
             if not n or pad["through"] or len(d["nets"][n])<2:continue
@@ -512,7 +558,9 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
             channels={q["inner"] for q in d.get("fanout_order",{}).get("channels",[])}
             bank_exclude=protected-(channels-set(priority)-set(c["critical"])-set(c["widths"]))
         protected=protected|pair_nets
-        if adaptive:
+        if resume is not None:
+            protected.update(resume)
+        elif adaptive:
             from . import egress
             from .protection import important
             protected.update(important(d))
@@ -539,7 +587,9 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
                 if style==2:key=(n in bank,-topo.get("crossings",0),length)
                 if style==3:key=(n in bank,topo.get("crossings",0),length)
         return (n not in c["critical"],n not in priority,front.index(n) if n in front else len(front),urgent.index(n) if n in urgent else len(urgent),*key,n)
-    done={}
+    done=dict(resume or {})
+    frozen=set(done)
+    stalled={}
     cache={}
     repairs=[]
     preferred={}
@@ -608,6 +658,9 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
         space.launch=bank.get(n)
         space.deferred=n in deferred
         space.stats=stats
+        space.retry_shared=negotiate and resume is not None
+        if reuse and n in reuse["by_net"] and n in c["planes"] and not probe:
+            space.plane_seed=reuse["by_net"][n]
         space.routed=set(done)
         # Bound the total excursion to an existing thermal hole or plane via.
         space.plane_reach=4_000_000
@@ -633,11 +686,18 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
             try:
                 result=route_one(space,group,n in c["planes"],c["thermal"].get(n,0),deadline,attempt)
             except NoRoute:
-                if not space.launch:raise
-                space.launch=None
-                space.new_vias.clear()
-                result=route_one(space,group,False,0,deadline,attempt)
-                stats["released"]+=1
+                if getattr(space,"plane_seed",None):
+                    # A bad seed may trap another contact. Roll back the whole plane before retrying.
+                    space.plane_seed=None
+                    space.new_vias.clear()
+                    stats["plane_seed_rollbacks"]+=1
+                    result=route_one(space,group,True,c["thermal"].get(n,0),deadline,attempt)
+                else:
+                    if not space.launch:raise
+                    space.launch=None
+                    space.new_vias.clear()
+                    result=route_one(space,group,False,0,deadline,attempt)
+                    stats["released"]+=1
             if probe is not None:
                 if pressure is not None:return egress.conflicts(full,result,eligible,pressure)
                 return ripup.conflicts(full,result,eligible)
@@ -657,7 +717,7 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
             if hasattr(space,"connected"):exc.connected=space.connected
             exc.obstacles=space.hits
             raise
-    pending=sorted(groups,key=rank)
+    pending=sorted((n for n in groups if n not in frozen),key=rank)
     if quiet and not d.get("relax_reservation"):
         pending.sort(key=lambda n:0 if n in priority or n in c["critical"] else 1 if n in quiet else 2)
     deferred=[]
@@ -682,6 +742,11 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
             pending.remove(ref)
             pending.append(ref)
             deferred.append(ref)
+    if resume is not None and priority:
+        # The caller owns the order of independent repair nets. Coupled
+        # channels still commit atomically before ordinary nets.
+        rank_requested={n:i for i,n in enumerate(priority)}
+        pending.sort(key=lambda n:rank_requested.get(n,len(priority)))
     rails=[]
     if advanced and dense and bank_log:
         from .banks import prewire
@@ -689,12 +754,28 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
         protected.update(rails)
     spine={}
     def progress(n):
-        return dict(**(dict(bank=bank_log,spine=spine) if bank_log else {}),target=n,completed=len(done),order=list(done),deferred=deferred,local_repairs=repairs,stats=dict(stats))
+        record=dict(**(dict(bank=bank_log,spine=spine) if bank_log else {}),target=n,completed=len(done),order=list(done),deferred=deferred,local_repairs=repairs,stats=dict(stats))
+        if resume is not None:
+            record.update(retained=sorted(frozen),stalled=stalled)
+        if d.get("review_evidence"):
+            # Provisional obstacles only. Never an accepted board.
+            record["partial_copper"]=dict(tracks=[t for ts,_ in done.values() for t in ts],
+                                          vias=[v for _,vs in done.values() for v in vs])
+        return record
     pair_log=[]
     if bundles:
         from .coupled import paired
         for pairs in bundles:
-            pair_log.append(paired(pairs,draw,done,deadline))
+            legs={n for pair in pairs for n in pair}
+            if legs<=frozen:continue
+            if legs&frozen:raise ValueError("Split frozen differential channel")
+            try:
+                pair_log.append(paired(pairs,draw,done,deadline))
+            except (NoRoute,TimeoutError) as exc:
+                if resume is not None:
+                    exc.net=getattr(exc,"net",None) or pairs[0][0]
+                    exc.progress=progress(exc.net)
+                raise
         pending=[n for n in pending if n not in pair_nets]
     tail=[]
     if rails:
@@ -714,6 +795,16 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
             exc.progress=progress(net)
             raise
         except NoRoute as first:
+            if resume is not None:
+                # Try independent outstanding nets even if the first one fails.
+                # No automatic rip-up of either the old or newly routed copper.
+                hits=dict(Counter(getattr(first,"obstacles",{})).most_common(12))
+                stalled[net]=dict(reason=str(first).removeprefix(net+" "),hits=hits)
+                if hasattr(first,"blocked_pad"):
+                    stalled[net]["blocked_pad"]=first.blocked_pad
+                    stalled[net]["earlier_plane_vias"]=getattr(first,"earlier_plane_vias",0)
+                repairs.append(dict(target=net,blockers=hits,protected=sorted(frozen.intersection(hits))))
+                continue
             if d.get("access_probe") and (not adaptive or len(repairs)>=4):
                 first.progress=progress(net)
                 raise
@@ -761,6 +852,40 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
                 repairs.append(dict(target=net,ripped=blocked,preserved=sorted(set(saved)-{blocked})))
                 break
             else:raise first
+    if stalled and negotiate and resume is not None and dense:
+        # Work only inside the explicitly open set. Each retry is transactional.
+        # A failed exchange must not replace one completed net with another.
+        from . import egress
+        locked=frozen | pair_nets
+        for net in list(stalled):
+            if monotonic()>=deadline:break
+            exc=NoRoute(stalled[net]["reason"],net)
+            exc.obstacles=stalled[net]["hits"]
+            saved=done.copy()
+            offset=len(repairs)
+            try:
+                local_end=min(deadline,monotonic()+max(1.,(deadline-monotonic())/len(stalled)))
+                fixed=ripup.repair(net,exc,done,locked,draw,repairs,local_end)
+                # Retry a real conflict at a different location, rather than
+                # permuting identical routes indefinitely. Discard probe copper.
+                if not fixed and net not in c["planes"] and set(done)-locked-set(c["planes"]):
+                    fixed=egress.negotiate(net,done,locked|set(c["planes"]),draw,repairs,local_end,limit=6)
+                if fixed:
+                    if set(done)!=set(saved)|{net} or any(saved[k]!=done[k] for k in locked if k in saved):
+                        raise ValueError("Repair changed frozen routing or lost a completed net")
+                    del stalled[net]
+            except TimeoutError:
+                if done!=saved:raise ValueError("Incomplete negotiation rollback")
+                stalled[net]["exchange_timeout"]=True
+            if net in stalled:
+                if done!=saved:raise ValueError("Failed exchange changed routing")
+                stalled[net]["exchange_trials"]=sum(len(v.get("trials",[])) for v in repairs[offset:])
+                stalled[net]["probe_conflicts"]=[s for v in repairs[offset:] for s in v.get("chain",[])]
+    if stalled:
+        n=next(iter(stalled))
+        exc=NoRoute(stalled[n]["reason"],n)
+        exc.progress=progress(n)
+        raise exc
     if rails:
         if not spine:spine=seal(done,rails)
         if spine["hash"]!=seal(done,list(spine["rails"]))["hash"]:
@@ -769,8 +894,9 @@ def _route(d,cand,report,version,attempt,deadline,step=GRID,priority=(),skip=(),
     vias=[v for _,vs in done.values() for v in vs]
     # At a pad, independently generated tree branches can still meet at 90°.
     # Preserve pad connectivity by limiting the cut to the immediate neighbourhood.
-    tracks=split_taps(tracks)
-    changes=bevel(tracks,vias,set(done),maximum=200000)
+    tracks=([t for t in tracks if t[0] in frozen]+
+            split_taps([t for t in tracks if t[0] not in frozen]))
+    changes=bevel(tracks,vias,set(done)-frozen,maximum=200000)
     return dict(tracks=tracks,vias=vias,
                 routing=dict(algorithm="octile-heading-a-star",grid_nm=step,attempt=attempt,
                              order=list(done),local_repairs=repairs,bevels=changes,

@@ -115,6 +115,8 @@ def attach(d,extra):
         if r["metric"] in ("freeze_ref","freeze_net"):
             raise ValueError(r["id"]+" requires an ECO baseline. Design starts from a schematic.")
     d["policy"]={n:net_policy(d,n) for n in d["nets"]}
+    from .mcu_rules import bind
+    bind(d)
     return spec
 
 def net_policy(d,net):
@@ -167,7 +169,9 @@ def public_constraints(d):
 
 def signature(d):
     if "rules" not in d:return None
-    return digest([d["rules"],d["policy"]])
+    keys=[d["rules"],d["policy"]]
+    if d.get("mcu_rules"):keys.append(d["mcu_rules"])
+    return digest(keys)
 
 def postflight(pcb,d,out,domain,copper=None):
     # Old V2 designs are audited against today's baseline even when their ledger
@@ -222,7 +226,18 @@ def postflight(pcb,d,out,domain,copper=None):
                     if d.get("integrity_version")==24:
                         from .integrity import annotate
                         annotate(d,board,extra["joint"])
-    return dict(**extra,verdict=report["verdict"],blocking=report["blocking_ids"],issues=issues,
+    from .mcu_rules import audit
+    mcu=audit(d,board)
+    blocked=list(report["blocking_ids"])
+    if mcu["status"]!="N/A":
+        save(out/"mcu-rules.json",mcu)
+        extra["mcu"]=mcu
+        for rid in sorted({row["id"] for row in mcu["violations"]}):
+            blocked.append(rid)
+            evidence=[row for row in mcu["violations"] if row["id"]==rid]
+            issues.append(dict(id=rid,level="MUST",status="FAIL",blocking=True,
+                               evidence=evidence,observed=len(evidence),limit=0))
+    return dict(**extra,verdict="FAIL" if mcu["violations"] else report["verdict"],blocking=blocked,issues=issues,
                 turn_violations=turns["observed"],active=report["active_ids"],summary=report["summary"],
                 profile_sha256=report["profile_sha256"],catalog_sha256=report["catalog_sha256"],
                 report_hash=report["report_hash"],board_sha256=report["source_sha256"])
