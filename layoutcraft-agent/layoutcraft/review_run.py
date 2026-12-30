@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from .project import save, sha
+from .project import save, sha, digest
 from .review_session import Workspace
 
 TOOLS = ("schematic","place","route","move_group","resume","inspect_layout","evidence","compare","review","history","deliver","retrospective","rearrange","plane_access","path_lengths")
@@ -22,6 +22,8 @@ TASK = """只凭这张已验收原理图，理解电路功能，主动提出并�
 
 def resume_own_work(w,previous,model,*,authorized=False,checkpoint=0,post_review=False):
     old=Workspace(previous)
+    if old.manifest.get("phase6"):
+        raise ValueError("Cannot resume a phase 6 board without its engineering review contract")
     evidence=old.root/"evidence"
     launch=json.loads((evidence/"launch.json").read_text())
     if (old.manifest["source_data"]!=w.manifest["source_data"] or launch["model"]!=model or
@@ -60,13 +62,25 @@ def resume_own_work(w,previous,model,*,authorized=False,checkpoint=0,post_review
     save(w.root/"run.json",w.manifest)
 
 
-def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint=0,objective="",review_retry=False,post_review=False,tune_spec=None):
+def provider(*,isolated_server=False):
     config=json.loads((Path.home()/".claude/settings.json").read_text())["env"]
     url=config["ANTHROPIC_BASE_URL"].rstrip("/")
     model=config["ANTHROPIC_MODEL"].split("[")[0]
     if url!="https://api.deepseek.com/anthropic" or not model.startswith("deepseek-"):
         raise ValueError("Expected the configured DeepSeek provider")
-    key=config.get("ANTHROPIC_AUTH_TOKEN") or os.environ["DEEPSEEK_API_KEY"]
+    key=config.get("ANTHROPIC_AUTH_TOKEN") or config.get("ANTHROPIC_API_KEY")
+    if not key and isolated_server:
+        # The MCP server intentionally strips the parent's environment.
+        raise ValueError("The isolated reviewer needs the configured DeepSeek key in Claude settings")
+    return url,model,key or os.environ["DEEPSEEK_API_KEY"]
+
+
+def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint=0,objective="",review_retry=False,post_review=False,tune_spec=None,engineering=False,compact=False,scorecard=None,guidance=True):
+    if scorecard and not engineering:raise ValueError("Use --engineering with --scorecard")
+    if compact and not engineering:raise ValueError("Use compact only in a fresh engineering run")
+    if engineering and (tune_spec or post_review or continuation or strict_continuation or checkpoint or objective or review_retry):
+        raise ValueError("Independent schematic-only session. No history, hints or overrides.")
+    url,model,key=provider(isolated_server=True) if engineering else provider()
     exe=shutil.which("claude")
     w=Workspace.create(root,sch,seconds)
     task=TASK
@@ -86,6 +100,7 @@ def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint
     if continuation:
         resume_own_work(w,continuation,model,authorized=True)
         task="""继续你本轮从原理图独立设计的同一任务。由于原进程无法接收追加消息，使用新会话接续。schematic 读取唯一设计输入。history 列出你自己本次已提交的任务号，evidence(job, topic) 可查 layout、requests、result、failure 等。本轮自己的布局可直接作为 base 或用于布线。你仍是唯一设计工程师，自主决定方案、调整和最终选版。
+用户最新授权原文为“还是那样，如果是步不好，你可以放宽一些，让AI自己判断，放宽一些条件，先以布好为准。”
 此前要求 MCU 本体投影（含相切）下没有过孔铜环，晶振与 MCU 同面且振荡网络及支线全程同面不换层。严格尝试已有困难，现在由你自行判断是否适度放宽、放宽何项及范围。可按需用 route 的 trial 参数逐次声明。不要改原理图，不能放宽连接正确性、制造底线或其他硬检查。板框、位置、层叠、策略由你决定，接口可紧凑。首要目标是尽快布通并交付。
 自主评审与调整，用 review 记录简要证据和决定，用 compare 核对改动。布通后也请自行查看实际铜线，决定取舍。用 deliver 封存你选定的 PASS 或 CONDITIONAL 布线任务，明确偏离、影响和未证项。不要把部分连接当作交付。最后用中文说明决定、修复与风险。"""
     if review_retry:
@@ -114,6 +129,33 @@ def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint
     ev=w.root/"evidence"
     names=["mcp__lc__"+t for t in TOOLS if not (checkpoint and t=="route")]
     if tune_spec:names=["mcp__lc__"+t for t in review_tuning.TOOLS]
+    if engineering:
+        from . import review_intent as intent
+        from . import review_spice
+        system,task=intent.SYSTEM,intent.task(seconds,compact)+"\n"+review_spice.POLICY
+        from . import review_score
+        spec=review_score.validate(json.loads(Path(scorecard).read_text())) if scorecard else review_score.template()
+        w.manifest.update(simulation_policy=1,scorecard=spec,scorecard_hash=digest(spec))
+        task+="\n开工先用 score() 查看本次目标，复审时看 assess(job,other) 的六维评分、逐项退化和证据缺口。硬要求失败先返工。HOLD 只能提交候选，不能声称已通过产品验收。"
+        if compact:w.manifest["compact"]=True
+        from . import review_circuit
+        task=task.replace(intent.task(seconds,compact),intent.TASK.split("\n")[0]+("\n"+intent.COMPACT if compact else "")+f" 预算 {seconds} 秒。")+"\n"+review_circuit.design_prompt()
+        task=task.replace("重点关注原目标和退化","同时核对原目标、收益、代价与未知")
+        task=task.replace("失败或退化用","失败或代价不可接受时用")
+        task+="\n"+review_circuit.trade.GUIDANCE
+        task+="\n"+review_circuit.impact.GUIDANCE
+        w.manifest["phase6"]=dict(version=6,model=model,host="claude")
+        names+=["mcp__lc__"+n for n in intent.EXTRA+review_circuit.TOOLS+("anchor","confirm_design")]
+        w.manifest["engineering"]=True
+        if guidance:
+            from .review_guidance import PROMPT
+            from .review_knowledge import snapshot
+            from .review_module import skill
+            w.manifest["electrical_guidance"]=1
+            w.manifest["module_guides"]=snapshot()
+            w.manifest["module_skill"]=skill()
+            task+="\n"+PROMPT
+        save(w.root/"run.json",w.manifest)
     project=Path(__file__).resolve().parent.parent
     tool_env={"PATH":os.environ["PATH"],"HOME":str(Path.home()),"LANG":"en_US.UTF-8",
               "PYTHONDONTWRITEBYTECODE":"1","PYTHONUNBUFFERED":"1","PYTHONHASHSEED":"0"}
@@ -126,6 +168,8 @@ def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint
                 authorized_continuation=bool(continuation),strict_continuation=bool(strict_continuation),checkpoint=checkpoint,
                 hashes={f.name:sha(f) for f in sorted((project/"layoutcraft").glob("*.py"))},
                 isolation="bare, new empty working directory and HOME, no builtin tools, strict MCP, no history")
+    if "module_guides" in w.manifest:launch["module_guides_hash"]=digest(w.manifest["module_guides"])
+    if "module_skill" in w.manifest:launch["module_skill_hash"]=digest(w.manifest["module_skill"])
     save(ev/"launch.json",launch)
     with tempfile.TemporaryDirectory(prefix="lc-review-") as tmp:
         work=Path(tmp)/"work"
@@ -174,6 +218,10 @@ if __name__=="__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--seconds",type=int,default=1800)
     parser.add_argument("--checkpoint",type=int,default=0,help="Pin a strict partial route and branch from it")
+    parser.add_argument("--engineering",action="store_true",help="Includes an extra tool-free Claude Code review with the same configured model on candidate boards")
+    parser.add_argument("--no-guidance",action="store_true",help="Keep the original engineering context without electrical guidance")
+    parser.add_argument("--scorecard",type=Path,help="Evaluator-owned goals JSON, frozen before engineering run")
+    parser.add_argument("--compact",action="store_true",help="Prefer compact placement and two copper layers if feasible. No board-specific hints.")
     parser.add_argument("--tune-spec",type=Path,help="KiCad native local tuning only, sealed delivery and endpoint specification required")
     parser.add_argument("--post-review",action="store_true",help="Fork the same model’s sealed strict delivery for independent re-evaluation")
     parser.add_argument("--review-retry",action="store_true",help="Resume after a tool correction at a strict checkpoint")
@@ -185,4 +233,4 @@ if __name__=="__main__":
                         help="Only after explicit permission. Carry the model's own failed strict run into a fresh session.")
     opt=parser.parse_args()
     sys.exit(run(opt.out,opt.schematic.resolve(),opt.seconds,opt.authorized_continuation,
-                 strict_continuation=opt.strict_continuation,checkpoint=opt.checkpoint,objective=opt.objective,review_retry=opt.review_retry,post_review=opt.post_review,tune_spec=opt.tune_spec))
+                 strict_continuation=opt.strict_continuation,checkpoint=opt.checkpoint,objective=opt.objective,review_retry=opt.review_retry,post_review=opt.post_review,tune_spec=opt.tune_spec,engineering=opt.engineering,compact=opt.compact,scorecard=opt.scorecard,guidance=not opt.no_guidance))

@@ -57,10 +57,12 @@ def verify(sch, pcb, design, candidate, copper, out, domain=Path(".")):
     check=lambda ok,msg: None if ok else faults.append(msg)
     check(sha(sch)==design["source_hash"],"source_changed")
     check(nets==design["nets"],"electrical_delta")
-    if design.get("exploration_version")==26 and set(readback["items"])==set(design["items"]):
-        from .mating import inspect
+    access=None
+    if set(readback["items"])==set(design["items"]):
+        from .mating import access_report
         actual=dict(size=candidate["size"],poses={r:q["pose"] for r,q in readback["items"].items()})
-        check(not inspect(design,actual)["errors"],"mechanical_access")
+        access=access_report(design,actual)
+        if access:check(not access["errors"],"mechanical_access")
     check(set(electrical)==set(readback["items"])==set(candidate["poses"]),"reference_set")
     expected_zones=[[f"In{i+1}.Cu",n,True] for i,n in enumerate(design["c"]["planes"])]
     local=copper.get("local_zones",[])
@@ -147,6 +149,7 @@ def verify(sch, pcb, design, candidate, copper, out, domain=Path(".")):
                 unconnected=len(report["unconnected_items"]),parity=len(report["schematic_parity"]),
                 board_sha256=sha(pcb),schematic_sha256=sha(sch),readback_hash=digest(readback),
                 layers=readback["layers"],zones=readback["zones"],level="V3",kicad=report.get("kicad_version"),coverage="KiCad DRC, netlist, objects, coordinates, mechanical contract and active LayoutCraft rules")
+    if access:result["mating"]=access
     if "circuit_policy" in design and result["status"]=="PASS":
         from .circuits import readback as circuit_readback
         result["circuits"]=circuit_readback(design,readback)

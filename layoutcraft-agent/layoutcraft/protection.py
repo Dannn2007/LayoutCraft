@@ -2,6 +2,7 @@
 from math import dist
 from .geometry import transform,hull_area,rotate
 from .project import MM
+from . import terminal_access
 
 def holes(d):
     return sorted(r for r,it in d["items"].items()
@@ -9,7 +10,7 @@ def holes(d):
 
 def ports(d):
     return sorted(r for r,it in d["items"].items() if it["fp"].lower().startswith("connector")
-                  or d["c"].get("roles",{}).get(r)=="port")
+                  or terminal_access.is_terminal(it) or d["c"].get("roles",{}).get(r)=="port")
 
 def reserve(d,size,poses,insert):
     """Reserve the supports before electronics. Obey fixed poses and keepouts first."""
@@ -42,7 +43,7 @@ def mechanical(d,p):
     for r in ports(d):
         x,y,u,v=transform(d["items"][r]["bbox"],poses[r])
         gaps=dict(left=x,top=y,right=w-u,bottom=h-v)
-        face=d['c']['sides'].get(r,min(gaps,key=gaps.get))
+        face=terminal_access.facing(d['items'][r],poses[r][2]) or d['c']['sides'].get(r,min(gaps,key=gaps.get))
         edges[r]=dict(side=face,gap_mm=round(gaps[face]/MM,4),
                       extra_mm=round(max(0,gaps[face]-d["c"]["edge"])/MM,4))
     locked=any(r in d['c'][key] for key in ('fixed','sides') for r in centers)
@@ -123,4 +124,3 @@ def cost(m):
     return round(risk(m)+pd['signals']['gap_mm']*.5+.5*pd['functional']['gap_mm']+
         m['power_copper']['loop_total_mm']+.5*(pd['worst_squares'] or 0)+2*m['total']['vias']+
         .08*m['total']['mm']+.015*m['area_mm2']+2*m['mechanical']['excess_mm'],5)
-

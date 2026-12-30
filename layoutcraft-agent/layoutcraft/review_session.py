@@ -145,7 +145,7 @@ def prepare(source, spec):
     d.update(context={},router={"name":"native"},access_version=23,integrity_version=24,
              placement_version=25,joint_search_version=27,exploration_version=26,regional=True,
              wave_version=16,fabrication_version=17,electrical_version=19,joint_version=19,
-             pdn_version=1,protected_version=1,return_pin_policy="ground-function-v1",
+             pdn_version=1,reference_overlay=True,protected_version=1,return_pin_policy="ground-function-v1",
              topology=True,decision_policy=topology.POLICY,review_evidence=True)
     d["joint"] = objectives.identify(d)
     if duplicate and c["planes"][0] not in d["joint"]["groups"]["ground"]:
@@ -200,6 +200,12 @@ def index_source(d):
         lib[it["fp"]]=dict(width_height=mm([u-l,v-t]),mouth=mating.axis(it),
             pads=[[q["pin"],*mm([q["x"]-(l+u)/2,q["y"]-(t+v)/2,
                       q["bbox"][2]-q["bbox"][0],q["bbox"][3]-q["bbox"][1]]),q["through"]] for q in it["pads"]])
+        if mating.is_terminal(it):
+            vector,basis=mating.profile(it)
+            lib[it["fp"]]["wire_entry"]=dict(
+                status="PROFILED" if vector else "UNVERIFIED",basis=basis,
+                rule="Rotate mouth with part. Clear full envelope width to facing edge, gap 0.50..1.50 mm."
+                     if vector else "Check actual part before release. Candidate only.")
     return dict(source=d["source_hash"],parts_value_footprint_pinNet_pinFunction=parts,
         footprint_mm=lib,pad_format="pin, dx, dy, width, height, through relative to bbox center at 0 degrees; mouth is lateral facing vector or unknown",
         axes="top left origin, +X right, +Y down, 90 deg maps (x,y) to (y,-x)",routable_nets=sum(len(v)>1 for v in d["nets"].values()))
@@ -243,7 +249,7 @@ class Workspace:
             raise ValueError("Use a positive job id from this run")
         return self.jobs/f"{i:04d}"
 
-    def new(self,kind,parent,request):
+    def new(self,kind,parent,request,*,forecast=None):
         if self.manifest.get("tuning") and kind!="tune":raise ValueError("Only local native tuning is authorized")
         if self.remaining()<=0:
             raise ValueError("Budget ended, review or deliver existing jobs")
@@ -251,15 +257,29 @@ class Workspace:
             raise ValueError("Selection sealed")
         i=max([int(q.name) for q in self.jobs.iterdir()]+[0])+1
         f=self.folder(i)
+        meta=dict(job=i,kind=kind,parent=parent,payload=request)
+        if self.manifest.get("phase6"):
+            from . import review_circuit
+            meta["forecast"]=review_circuit.forecast(self,kind,parent,forecast)
+            from . import review_change
+            if review_change.enabled(self):
+                review_change.guard(self,kind,parent,request)
         f.mkdir()
-        save(f/"request.json",dict(job=i,kind=kind,parent=parent,payload=request))
+        save(f/"request.json",meta)
+        if "forecast" in meta:
+            self.event("forecast_sealed",dict(job=i,request=digest(meta)))
         return i,f
 
     def commit(self,f,result):
         result.update(job=int(f.name),seconds_left=self.remaining())
+        from . import review_change
+        if review_change.enabled(self) and result.get("status")=="PASS":
+            original=review_change.duplicate(self,f,result)
+            if original:
+                result.update(duplicate_of=original,rework="NO_CHANGE",next_action="Use the original job for review, selection or a different branch.")
         save(f/"result.json",result)
         hashes={str(p.relative_to(f)):sha(p) for p in sorted(f.rglob("*")) if p.is_file() and
-                p.suffix in {".json",".kicad_sch",".kicad_pcb"}}
+                p.suffix in {".json",".kicad_sch",".kicad_pcb",".kicad_pro",".kicad_dru"}}
         save(f/"seal.json",hashes)
         self.event("sealed",dict(job=int(f.name),seal=digest(hashes)))
         return result
@@ -269,8 +289,16 @@ class Workspace:
         h=load(f/"seal.json")
         if any(sha(f/q)!=v for q,v in h.items()):
             raise ValueError("Checkpoint changed")
-        if not any(r["action"]=="sealed" and r["record"]==dict(job=i,seal=digest(h))
-                   for r in map(json.loads,(self.root/"evidence"/"events.jsonl").read_text().splitlines())):
+        records=map(json.loads,(self.root/"evidence"/"events.jsonl").read_text().splitlines())
+        prospective=not self.manifest.get("phase6")
+        for row in records:
+            if row["action"]=="forecast_sealed" and row["record"].get("job")==i:
+                prospective=row["record"]["request"]==digest(load(f/"request.json"))
+            if row["action"]=="sealed" and row["record"]==dict(job=i,seal=digest(h)):
+                if not prospective:
+                    raise ValueError("Missing or altered pre-action forecast")
+                break
+        else:
             raise ValueError("Unregistered checkpoint")
         return f,load(f/"result.json")
 
@@ -282,16 +310,16 @@ class Workspace:
             raise ValueError("Changed schematic")
         return f,r,d,p
 
-    def move_group(self,base,refs,pivot,expectation,dx_mm=0,dy_mm=0,turn=0,tweaks=None):
+    def move_group(self,base,refs,pivot,expectation,dx_mm=0,dy_mm=0,turn=0,tweaks=None,*,forecast=None):
         _,_,d,p=self.state(base)
         if not expectation.strip():
             raise ValueError("Give the engineering prediction")
         targets=repair.transform(centers(d,p["poses"]),refs,pivot,dx_mm,dy_mm,turn,tweaks or {})
         meta=dict(refs=refs,pivot=pivot,dx_mm=dx_mm,dy_mm=dy_mm,turn=turn,
                   tweaks=tweaks or {},expectation=expectation)
-        return self.place(dict(centers=targets),base,group=meta)
+        return self.place(dict(centers=targets),base,group=meta,forecast=forecast)
 
-    def place(self,proposal,base=0,adjust_mm=0,*,group=None):
+    def place(self,proposal,base=0,adjust_mm=0,*,group=None,forecast=None,inheritance=None):
         branch_tools.rooted(self,base,layout=True)
         if self.manifest.get("repair_anchor") and set(proposal)-{"centers"}:
             raise ValueError("Pinned repair uses pose edits only, design contract unchanged")
@@ -306,9 +334,14 @@ class Workspace:
         requested=old|proposal.get("centers",{})
         spec.update(proposal)
         spec["centers"]=requested
+        # A position-only branch must inherit its parent's exact copper policy.
+        legacy = bool(base) and "reference_overlay" not in d
         d=prepare(self.source,spec)
+        if legacy:
+            d.pop("reference_overlay")
         poses,errors=legalize(d,requested,set(proposal.get("centers",{})),adjust_mm)
-        i,f=self.new("place",base,dict(proposal=proposal,adjust_mm=adjust_mm,**({"group":group} if group else {})))
+        i,f=self.new("place",base,dict(proposal=proposal,adjust_mm=adjust_mm,**({"group":group} if group else {}),
+                                     **({"inheritance":inheritance} if inheritance else {})),forecast=forecast)
         p=dict(id=str(i),size=d["c"]["size"],poses=poses,search={"style":2,"turn":0,"method":"pin_banks"},affinities=[])
         p.update(geometry.evaluate(d,p,[]))
         p.update(topology=topology.plan_layers(d,p),mechanical=protection.mechanical(d,p))
@@ -330,6 +363,7 @@ class Workspace:
             legalization=diff(requested,actual),initial_errors=errors,hard_errors=report["hard_errors"],
             fabrication=fab["issues"],access=report["mating"],violations=report["violations"],
             estimated_crossings=p["topology"]["crossings"],peak_load=p["metrics"]["peak_load"],
+            reference_overlay=pdn.reference(d,for_pour=True),
             estimates_only=True,board=[spec["size_mm"],spec["layers"],spec["planes"]]))
 
     def repair_plan(self,job,layout,release,trial):
@@ -364,7 +398,7 @@ class Workspace:
         info.update(layout=layout)
         return info,seed,intent
 
-    def resume(self,job,expectation,release=None,layout=0,promote=None,seconds=90,attempt=0,trial=None,preview=False,negotiate=False,reuse_planes=None):
+    def resume(self,job,expectation,release=None,layout=0,promote=None,seconds=90,attempt=0,trial=None,preview=False,negotiate=False,reuse_planes=None,*,forecast=None):
         if not expectation.strip():
             raise ValueError("Give the engineering prediction")
         branch=self.repair_plan(job,layout,release or [],trial)
@@ -380,15 +414,16 @@ class Workspace:
         if set(promote or [])-set(info["search"]):
             raise ValueError("Promote only nets in the preview search set")
         return self.route(info["layout"],expectation,promote,seconds,attempt=attempt,trial=trial,
-                          branch=branch,release=release or [],negotiate=negotiate,reuse=reuse)
+                          branch=branch,release=release or [],negotiate=negotiate,reuse=reuse,forecast=forecast)
 
     def route(self,layout,expectation,promote=None,seconds=90,launch=-1,order=0,share=True,attempt=0,trial=None,
-              *,branch=None,release=None,negotiate=False,reuse=None):
+              *,branch=None,release=None,negotiate=False,reuse=None,forecast=None):
         if self.manifest.get("repair_anchor") and not branch:
             raise ValueError("Use resume from the pinned job or a descendant")
         f,r,d,p=self.state(layout)
         if r["status"]!="READY" or r["layout"]!=layout:
             raise ValueError("Use a READY layout id, or resume(job=...) for existing copper")
+        mating.require_terminals(d,p)  # Includes resume and previously sealed READY layouts.
         if not (launch in range(-1,11) and order in range(4) and attempt in range(3) and 5<=seconds<=200):
             raise ValueError("Invalid routing parameters")
         if set(promote or [])-set(d["nets"]):
@@ -403,11 +438,11 @@ class Workspace:
         if branch:
             info,seed,intent=branch
             if reuse:params["reuse_planes"]=reuse["nets"]
-            i,g=self.new("resume",info["source"],dict(**params,layout=layout,release=release,negotiate=negotiate))
+            i,g=self.new("resume",info["source"],dict(**params,layout=layout,release=release,negotiate=negotiate),forecast=forecast)
             save(g/"repair.json",info)
             if reuse:save(g/"reuse-sources.json",{k:[v["job"],v["source"]] for k,v in reuse["by_net"].items()})
         else:
-            i,g=self.new("route",layout,dict(**params,launch=launch,order=order,share=share))
+            i,g=self.new("route",layout,dict(**params,launch=launch,order=order,share=share),forecast=forecast)
         if not share:
             p["search"]["method"]="standard"
         if launch>=0:
@@ -438,6 +473,9 @@ class Workspace:
             failure=dict(net=getattr(ex,"net",None),reason=str(ex),progress=log)
             save(g/"failure.json",failure)
             diag=diagnostic(failure)
+            from . import review_change
+            if review_change.enabled(self) and not isinstance(ex,TimeoutError):
+                review_change.failures(self,diag,ex)
             net=diag["net"]
             completed=set(log.get("order",[]))
             remaining=[n for n,v in d["nets"].items() if len(v)>1 and n not in completed]
@@ -601,17 +639,46 @@ class Workspace:
         if r["status"] not in ("PASS","CONDITIONAL") or not review.strip():
             raise ValueError("Only a reviewed, fully verified route can be selected")
         trial=load(f/"request.json")["payload"].get("trial")
-        verdict=classify(load(f/r["variant"]/"verify.json"),trial,self.manifest.get("allow_project_trial",False))
+        verified=load(f/r["variant"]/"verify.json")
+        verdict=classify(verified,trial,self.manifest.get("allow_project_trial",False))
         if verdict!=r["status"]:
             raise ValueError("Selection scope mismatch")
         actual=f/r["variant"]/self.sch.with_suffix(".kicad_pcb").name
         if sha(actual)!=r["board_sha256"]:
             raise ValueError("Candidate changed")
+        terminals={}
+        if mating.has_terminals(d):
+            readback=load(f/r["variant"]/"readback.json")
+            if verified.get("board_sha256")!=r["board_sha256"] or digest(readback)!=verified.get("readback_hash"):
+                raise ValueError("WIRE_ENTRY: unbound board readback")
+            terminals=mating.require_terminals(d,p,readback)
+        sim={}
+        if self.manifest.get("simulation_policy"):
+            from . import review_intent
+            review_intent.before(self,"deliver",dict(job=job))
+            record=review_intent.assessed(self,job)
+            sim=dict(simulation=record["simulation"])
+            if "scorecard" in record:
+                sim.update(scorecard=record["scorecard"],release="CANDIDATE_ONLY" if record["scorecard"]["gate"]!="PASS" else "STAGE_PASS")
+        if self.manifest.get("phase6"):
+            from . import review_blind, review_intent
+            if not self.manifest.get("simulation_policy"):
+                review_intent.before(self,"deliver",dict(job=job))
+            decision=review_blind.verify(self,job,recompute=True)
+            sim["phase6"]=decision
+            if "bound" in decision:
+                sim["electrical_limits"]=decision["bound"]
+            if decision["hold"]:
+                sim["release"]="CANDIDATE_ONLY"
+        if terminals:
+            sim["wire_entry"]=terminals
+            if any(row["status"]!="PASS_2D" for row in terminals.values()):
+                sim["release"]="CANDIDATE_ONLY"
         target=self.root/"delivery"
         target.mkdir()
         for path in [actual, self.sch]:
             shutil.copyfile(path,target/path.name)
-        selection=dict(job=job,layout=r["layout"],status=verdict,trial=trial,review=review,board=actual.name,
+        selection=dict(job=job,layout=r["layout"],status=verdict,**sim,trial=trial,review=review,board=actual.name,
                        board_sha256=sha(target/actual.name),source_sha256=sha(target/self.sch.name))
         save(self.root/"selection.json",selection)
         return dict(sealed=True,**selection)

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 纯内核或通用模型 API | `python3 -B -m layoutcraft design` | 新任务，支持内核基线对照 |
 | Claude Code 中的 DeepSeek 独立设计 | `python3 -B -m layoutcraft.review_run` | 从原理图创建独立作业目录 |
+| 电路分析、选版和自主返工 | 同一入口加 [`--engineering`](engineering.md) | 从新原理图会话开始，在同一会话内比较与回退 |
 | 从部分布线继续 | 同一入口加 `--strict-continuation` 和 `--checkpoint` | 复制已封存历史，仅从指定分支继续，禁用整板布线工具 |
 | 给已交付板局部调长 | 再加 `--post-review` 和 `--tune-spec` | 锁定交付板、端点与可改网络，仅允许原生调长 |
 
@@ -21,7 +22,7 @@
 | --- | --- |
 | `ANTHROPIC_BASE_URL` | `https://api.deepseek.com/anthropic` |
 | `ANTHROPIC_MODEL` | 以 `deepseek-` 开头的可用模型名，本案例为 `deepseek-flash` |
-| `ANTHROPIC_AUTH_TOKEN` | 本地认证设置。缺省时使用进程环境变量 `DEEPSEEK_API_KEY` |
+| `ANTHROPIC_AUTH_TOKEN` 或 `ANTHROPIC_API_KEY` | 工程模式下须在本地 Claude 设置的 `env` 中配置其中一项。基础模式缺省时可读取进程环境变量 `DEEPSEEK_API_KEY` |
 
 仅在拥有相应数据授权时运行。模型会收到器件、封装、网表、约束、几何与评审上下文，可能产生 API 费用。不要把凭证写入命令行目标、原理图、仓库或输出报告。运行目录可能包含设计副本、路径和模型会话，建议保存在仓库外。
 

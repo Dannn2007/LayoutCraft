@@ -11,6 +11,16 @@ def measure(w,i,links):
     if r.get("partial_map"):read=load(f/"partial.json")
     elif r.get("variant"):read=load(f/"measured.json")
     else:raise ValueError("Require a copper job")
+    if r.get("variant") and w.manifest.get("phase6",{}).get("version",1)>=2:
+        from .review_circuit import copper
+        from .review_intent import pin
+        if any(a==b or not pin(d,a) or pin(d,a)!=pin(d,b) for a,b in links):
+            raise ValueError("Use two distinct terminals on a common net")
+        details={}
+        values,_=copper(w,f,r,d,sorted({(a,b) for a,b in links}),details)
+        return dict(rows=[dict(start=a,end=b,net=pin(d,a),projected_mm=values[a,b],
+                               contacts_mm=details.get((a,b))) for a,b in links],
+                    partial=False, limits="Minimum of all contact paths, 0.1mm refilled mesh including pours. Incomplete=null.")
     pads={}
     for pad in geometry.pads(d,p["poses"]):
         key=(pad["ref"],pad["pin"])

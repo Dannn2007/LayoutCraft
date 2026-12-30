@@ -103,6 +103,8 @@ def batch(w,job,experiments):
         row=dict(index=ix)
         out.append(row)
         try:
+            spec=dict(spec)
+            prediction=spec.pop("forecast",None)
             if set(spec)!={"expectation","groups"} or not spec["expectation"].strip():
                 raise ValueError("Each experiment needs expectation and groups")
             targets={}
@@ -116,7 +118,7 @@ def batch(w,job,experiments):
                 targets.update(next_targets)
             if not targets or all(original[k]==v for k,v in targets.items()):
                 raise ValueError("No movement")
-            layout=w.place(dict(centers=targets),job,group=spec)
+            layout=w.place(dict(centers=targets),job,group=spec,**({"forecast":prediction} if prediction is not None else {}))
             row.update(layout=layout["job"],status=layout["status"],changed=layout["changed"],
                        initial_errors=layout["initial_errors"][:8],hard=layout["hard_errors"],
                        supply_pad_distance_changes=layout.get("supply_pad_distance_changes",[]),

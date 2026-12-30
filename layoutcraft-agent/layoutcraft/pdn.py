@@ -39,7 +39,7 @@ def analog_returns(d,net):
         return sorted(sleeves+caps)
     return []
 
-def reference(d):
+def reference(d, *, for_pour=False):
     """Skip split or ambiguous domains and mechanically constrained windows."""
     c=d["c"]
     names=set(d["joint"]["groups"]["ground"])
@@ -51,7 +51,10 @@ def reference(d):
     if not pins and not analog_returns(d,net):return None
     if net.rsplit("/",1)[-1].upper() not in ("GND","GNDREF","VSS","0"):return None
     pol=d["policy"][net]
-    if (net in c["thermal"] or net in c["critical"] or net in c["widths"] or pol["pending"] or
+    # Explicit trace widths and ordering constrain the routed tree, not a
+    # supplemental fill. Never reorder or discard that tree to make a zone.
+    separate = for_pour and d.get("reference_overlay") and c["layers"]==2
+    if (net in c["thermal"] or (not separate and (net in c["critical"] or net in c["widths"])) or pol["pending"] or
         (pol["layers"] is not None and not {"F.Cu","B.Cu"}<=set(pol["layers"]))):return None
     return net
 
@@ -138,7 +141,7 @@ def outlines(d,p,wire,mode):
         mode="local" if d["c"]["planes"] else "shield"
     else:base=pours(d,p,wire,pairs)
     if mode=="local":return base
-    n=reference(d)
+    n=reference(d,for_pour=True)
     if not n or mode not in ("shield","mesh"):raise ValueError("Ineligible reference pour")
     if mode=="shield" and not pairs:
         base=[t for t in base if t["layer"]=="F.Cu" or t["net"] in d["power"]["phase"]]
@@ -211,10 +214,11 @@ def local_return(d,p,wire,n):
         wire["vias"]=[v for v in wire["vias"] if v[0]!=n or tuple(v[1]) in best[2]]
 
 def variants(d,p,raw,modified):
-    n=reference(d) if d.get("pdn_version") else None
+    n=reference(d,for_pour=True) if d.get("pdn_version") else None
     if n is None or n in d["c"]["planes"]:return [("local",modified),("traces",raw)]
     choices=[]
-    for mode in ("shield","mesh"):
+    constrained = n in d["c"]["widths"] or n in d["c"]["critical"]
+    for mode in (("mesh",) if constrained else ("shield","mesh")):
         trial=deepcopy(modified)
         m=trial["routing"]["power"]
         if mode=="shield":
@@ -224,6 +228,7 @@ def variants(d,p,raw,modified):
         m.update(mode=mode,zone_count=len(trial["local_zones"]),final_vias=len(trial["vias"]),
                  eliminated=m["initial_vias"]+len(m["pairs"])-len(trial["vias"]))
         choices.append((mode,trial))
+    if constrained:choices.append(("local",modified))
     return choices+[("traces",raw)]
 
 def compare(rows,d):

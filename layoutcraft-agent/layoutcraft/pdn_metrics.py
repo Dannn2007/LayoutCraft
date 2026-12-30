@@ -55,7 +55,7 @@ def sheet(graph,source,sink):
 
 def measure(d,board,aliases=None):
     m=Metal(board,aliases or {})
-    n=reference(d)
+    n=reference(d,for_pour=True)
     if n is None or len(m.faces) not in (2,4):return None
     if len(m.faces)==4 and (not d.get("fabrication_version") or not set(m.faces)=={"F.Cu","B.Cu","In1.Cu","In2.Cu"}):return None
     pins=sorted((r,k) for r,k in d["nets"][n] if return_pin(d["items"][r],k))

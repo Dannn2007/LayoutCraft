@@ -1,12 +1,18 @@
 # LayoutCraft
 
-**面向大语言模型的 KiCad PCB 布局布线框架**　·　第四阶段公开快照
+**面向大语言模型的 KiCad PCB 布局布线框架**　·　第八阶段评测所用的 Agent 版本
 
 从已验收的原理图开始，模型可以提出机电方案、摆放器件，在布线受阻后重排功能组，并从已有铜线继续工作。每次尝试保留独立快照，便于比较和回退。
 
-[快速运行](#本地运行) · [评审与续布指南](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [第一阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/6d0369137cad0cc1aac43ed480488b29a3ebdea4)
+[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md)
 
 ## 这次更新
+
+- **先判断电路需要保护什么**。模型按功能分组，记录关键引脚、供电和回流路径。遇到陌生芯片时，可以用 [模块分析 Skill](layoutcraft-agent/.agents/skills/layoutcraft-module/SKILL.md) 查阅原厂资料，把依据和设计注意事项留在本次工程中。
+- **改动前预测，改动后复量**。模型可以跨模块调整器件，比较候选的供电压降、采样干扰风险、端子进线空间与原有设计目标。发现副作用时，可以沿用先前的合格版本。
+- **分开看布通和工程验收**。工程模式支持六维评分、同一模型的独立复审和可选的局部 ngspice 仿真。报告单列失败项、待核实项和证据覆盖率。
+
+## 保留的设计能力
 
 - **评审驱动**。模型查看文字化空间网表、分层字符地图、堵塞焊盘和连接证据，决定下一步如何修改。程序负责几何计算、执行和独立读回。
 - **模块重排与器件微调**。同一次提案可以移动整个功能组，再调整组内个别器件。续布前可以预览受影响的网络。
@@ -51,15 +57,16 @@ python3 -B -m unittest discover -v
 
 ### 评审驱动的整板设计
 
-本仓库提供两种入口。新增的 [review_run](layoutcraft-agent/layoutcraft/review_run.py) 通过 Claude Code 和 MCP 运行配置好的 DeepSeek 模型。下方的 design 命令保留第一阶段的通用 API 和纯内核路径。
+[review_run](layoutcraft-agent/layoutcraft/review_run.py) 通过 Claude Code 和 MCP 运行配置好的 DeepSeek 模型。下方的 design 命令保留第一阶段的通用 API 和纯内核路径。
 
 准备独立的单页原理图，确认本机 KiCad 可用且封装能解析。先阅读[配置、权限和数据范围](docs/review.md)，再在 layoutcraft-agent 目录中运行。调用云端模型会发送电路信息并可能计费。
 
 ```sh
-python3 -B -m layoutcraft.review_run "$BOARD" runs/review-01 --seconds 1200
+export BOARD="/path/to/your-board.kicad_sch"
+python3 -B -m layoutcraft.review_run "$BOARD" "$HOME/LayoutCraft-runs/engineering-01" --engineering --compact --seconds 1200
 ```
 
-检查输出目录中的 selection.json、delivery/ 和已选作业的验证报告。只有模型实际选版后才有交付文件。设计失败时，保留 jobs/ 和 evidence/，可按[续布步骤](docs/review.md)选择旧作业继续。
+先读[工程模式指南](docs/engineering.md)，了解评分模板、复审和回退。检查输出目录中的 `selection.json`、`delivery/` 和已选作业的验证报告。只有模型实际选版后才有交付文件。需要跨会话续布或原生调长时，请从[基础评审模式](docs/review.md)开始。
 
 ### 通用 API 单模型设计
 
@@ -96,6 +103,8 @@ python3 -B -m layoutcraft design "$BOARD" \
 
 ## 发布范围与验证边界
 
-公开内容包括框架源码、PCB 规则库、90 项自包含测试和一份匿名案例摘要。原始板文件、模型会话、运行目录、凭证和依赖这些资料的回放测试留在本地。请勿将自己的运行目录或模型配置提交到公开仓库。
+本次发布包含第八阶段评测所用的 r49 工程评审功能、模块 Skill、PCB 规则库、224 项测试和此前的匿名案例摘要。原始板文件、模型会话、运行目录、凭证和依赖本地板卡的回放测试留在本地。请勿提交运行目录或模型配置。
 
-公开测试覆盖模块变换、冻结铜线、版本校验、MCU 与晶振约束、调长范围和权限等。测试不调用外部模型，无法代替真实板的电气、机械与装配验证。原生调长适配器当前依赖 macOS 图形会话与 KiCad 10，详见[使用边界](docs/review.md)。
+测试覆盖多焊盘引脚、真实铜线连接、端子朝向、版本校验、返工副作用、评分证据和调长权限等。测试不调用云端模型，缺少 ngspice 时会跳过相应仿真测试。测试通过不能证明模型能稳定交付，也不能代替电气、机械与装配实测。原生调长适配器依赖 macOS 图形会话与 KiCad 10，详见[使用边界](docs/review.md)。
+
+[第一阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/6d0369137cad0cc1aac43ed480488b29a3ebdea4) · [第四阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/5f7025821c9e58d33d4ae68901d20f4a62be16a3)

@@ -57,9 +57,10 @@ def errors(d,cand):
     if not out and d.get("protected_version"):
         from .protection import mechanical
         if mechanical(d,cand)["clustered"]:out.append("support_distribution")
-    if not out and d.get("exploration_version")==26:
-        from .mating import inspect
-        out.extend(inspect(d,cand)["errors"])
+    if not out:
+        from .mating import access_report
+        access=access_report(d,cand)
+        if access:out.extend(access["errors"])
     for r,s,maxdist in c["limits"]:
         dx,dy=poses[r][0]-poses[s][0],poses[r][1]-poses[s][1]
         if dx*dx+dy*dy>maxdist**2: out.append(f"distance:{r},{s}")
@@ -228,8 +229,8 @@ def check_before_route(d,cand,version,mode="strict"):
             "split_plane":"not_applicable_unsplit_stack","uncalibrated":"advisory only"}
     result["circuit_hash"]=digest(d.get("circuit_policy"))
     result["route_first"]=d.get("route_first",[])
-    if d.get("exploration_version")==26:
-        from .mating import inspect
-        result["mating"]=inspect(d,cand)
+    from .mating import access_report
+    access=access_report(d,cand)
+    if access:result["mating"]=access
     result["report_hash"]=digest(result)
     return result

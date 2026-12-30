@@ -1,6 +1,6 @@
 """Eight-direction, heading-aware multi-source search for two outer copper layers."""
 from heapq import heappop, heappush
-from math import dist
+from math import dist, ceil, floor
 from time import monotonic
 from collections import Counter, defaultdict
 from shapely import Point, LineString, box, STRtree
@@ -113,7 +113,10 @@ class Space:
             if area["tracks"]:
                 for z in area["faces"]:line[z].append((region,rad+gap,"keepout:"+r))
             if area["vias"]:holes.append((region,radius+gap,"keepout:"+r))
+        self.contact_counts=Counter()
         for pad in allpads:
+            if pad["net"]==net and pad.get("pin") and pad.get("copper"):
+                self.contact_counts[pad.get("ref"),pad["pin"]]+=1
             margin=npth_margin(pad,p["pad_gap"])+1000
             for z,shape in pad["copper"].items():
                 if pad["net"]!=net:line[z].append((shape,rad+margin,"pad:"+pad["ref"]))
@@ -179,7 +182,32 @@ class Space:
                 if shape.covers(pos) and self.inside(node,self.width/2) and self.lines[z].free(pos):
                     nodes.add(node)
                     break
-        if not nodes: raise NoRoute("obstructed pad "+q["ref"]+"."+q["pin"],self.net)
+        # A long split land may be clear only outside its central 3x3 window.
+        # Test that physical land, never substitute a sibling pad or join pins by name.
+        multi=self.contact_counts[q["ref"],q["pin"]]>1
+        inspected=0
+        if not nodes and multi:
+            for z,shape in q["copper"].items():
+                if z not in self.faces or (z and not q["plated"] and 0 in q["copper"]):
+                    continue
+                a,b,x,y=shape.bounds
+                for i in range(ceil(a/self.step),floor(x/self.step)+1):
+                    for j in range(ceil(b/self.step),floor(y/self.step)+1):
+                        node=i,j,z
+                        pos=Point(self.xy(node))
+                        if not shape.covers(pos):
+                            continue
+                        inspected+=1
+                        if self.inside(node,self.width/2) and self.lines[z].free(pos):
+                            nodes.add(node)
+        if not nodes:
+            err=NoRoute("obstructed pad "+q["ref"]+"."+q["pin"],self.net)
+            if multi:
+                err.contact_check=dict(pin=q["ref"]+"."+q["pin"],xy_nm=[q["x"],q["y"]],
+                                       contacts=self.contact_counts[q["ref"],q["pin"]],
+                                       step_nm=self.step,grid_points=inspected,width_nm=self.width,
+                                       scope="This contact under current obstacles only. Not proof of footprint infeasibility.")
+            raise err
         return nodes
 
 def octile(x,y,goals):
@@ -193,7 +221,7 @@ def search(space,tree,goals,deadline,allow_via=True,attempt=0,escape=False):
     In plane escape mode the first reachable drillable point is the destination.
     """
     nodes={n[:2] for n in goals}
-    estimate={} 
+    estimate={}
     def h(a):
         if escape:return 0
         xy=a[:2]

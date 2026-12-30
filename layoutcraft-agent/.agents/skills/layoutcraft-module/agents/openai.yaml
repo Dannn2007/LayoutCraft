@@ -1,0 +1,7 @@
+interface:
+  display_name: "LayoutCraft 生成模块设计注意事项"
+  short_description: "从原理图或型号提炼布局布线注意事项，生成可复用的模块文件"
+  default_prompt: "用 $layoutcraft-module 分析这个陌生模块，查厂商资料，生成具体的布局布线注意事项和可复用模块文件。"
+
+policy:
+  allow_implicit_invocation: true
