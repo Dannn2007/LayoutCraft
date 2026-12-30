@@ -4,9 +4,15 @@
 
 从已验收的原理图开始，模型可以提出机电方案、摆放器件，在布线受阻后重排功能组，并从已有铜线继续工作。每次尝试保留独立快照，便于比较和回退。
 
-[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md)
+[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [布线算法研究](research/joint-routing-loss/)
 
-## 这次更新
+## 初期研究成果 · 多网联合布线
+
+**两条各自合法的走线，同时落下会不会堵死第三条网？** LayoutCraft 的[联合损害算法](research/joint-routing-loss/)在固定候选集合中估计一次换路会让多少条其他网络失去同时接通的机会。设计模型可以据此决定是否再找一条路线，或退回布局阶段。
+
+研究目录提供 [C++ 三网示例](research/joint-routing-loss/native/README.md)、[Python 穷举验证](research/joint-routing-loss/README.md)、[数学推导](research/joint-routing-loss/theory.md)和[实验结果与限制](research/joint-routing-loss/results.md)。这个原型独立运行，现有 Agent 的默认布线流程保持不变。
+
+## 第八阶段工程评审
 
 - **先判断电路需要保护什么**。模型按功能分组，记录关键引脚、供电和回流路径。遇到陌生芯片时，可以用 [模块分析 Skill](layoutcraft-agent/.agents/skills/layoutcraft-module/SKILL.md) 查阅原厂资料，把依据和设计注意事项留在本次工程中。
 - **改动前预测，改动后复量**。模型可以跨模块调整器件，比较候选的供电压降、采样干扰风险、端子进线空间与原有设计目标。发现副作用时，可以沿用先前的合格版本。

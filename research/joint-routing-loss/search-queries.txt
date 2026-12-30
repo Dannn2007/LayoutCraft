@@ -1,0 +1,45 @@
+1. "maximum independent set" interdiction vertex removal blocker stability number decrease k vertices deletion exact bounds
+2. interdiction vertex disjoint paths maximum number paths residual routing interdiction maximum edge disjoint paths loss
+3. "routing" "conflict graph" maximum independent set detailed routing routability PCB candidates net paths simultaneous VLSI
+4. "maximum routability" PCB routing path selection conflict graph set packing algorithm candidates circuit routing nets multi terminal
+5. "maximum independent set" boundary functions boundaried graphs equivalence independent set representative tables Jansen Wulms lower bounds
+6. "maximum independent set" vertex deletion sensitivity oracle optimum change many queries independent set fault tolerant exact dynamic graph deletion
+7. "combinatorial interdiction" "interdiction cuts" set packing objective lower bounds fortification Benders maximum covering interdiction clique inequalities
+8. "interdiction" "maximum independent set" Benders cuts solution constraints set packing interdiction max cardinality overlapping network
+9. "maximum number of nets" global routing integer linear programming packing nets paths routability column generation pcb routability estimates
+10. "minimum interference" routing reduction maxflow critical link Kar Kodialam enhanced pdf
+11. maximum independent set critical independent sets "difference" "neighborhood" alternating local search critical set Hajnal Ageev augmenting graphs
+12. "augmenting" set "maximum independent set" maximum critical difference independent vertices local search exchange graph symmetric difference
+13. "partial MaxSAT" disjoint cores lower bounds hitting set incremental assumptions SAT core guided implicit hitting set paper lower bounds
+14. incremental MaxSAT clause reuse relaxation SAT core based search hitting sets incremental blocking variables
+15. MAPF independence detection optimal fix paths merge groups conflicts Standley independence detection optimal solver joint subgroups
+16. "conflict" "subdimensional expansion" M* locally optimal collision set subproblem optimal proof multi robot paths
+17. "maximum independent set" local search subproblem fixing outside nodes exact dynamic independent set local solver boundary vertices optimum MIS local graph updates
+18. "independent set" solution preserving "reoptimization" exact local implicit expansion optimum fixing variables deletion "maximum independent set"
+19. "independent set" "blocking sets" deletion "boundary" treewidth minimal blocking sets Jansen FPT hierarchy hereditary
+20. "independent set" "dynamic" maximum weight local subgraph solutions approximation dynamic weighted independent set subgraph relax fix dynamic MWIS updates boundary large graph optimal neighborhood
+21. maximum independent set graph partial information edges lower and upper bounds independent sets "probe" query graph completion clique cover robust MIS interval graph uncertain edges
+22. MaxSAT maximum independent set "lower" "upper" partial constraint satisfaction branch and bound variable decomposition mini-bucket Dechter conflict graph weakly interacting grouped dynamic programming
+23. dynamic independent set "local" "update" exact solving maximum weighted independent set updates graphs local neighborhood due near-optimal solutions
+24. MIS "Optimal Neighborhood Exploration" dynamic subproblem independent neighbors freeze
+25. "Optimal Neighborhood Exploration" "independent sets" boundary dynamic outside vertex neighborhood KaMIS PDF
+26. combinatorial optimization graphical model mini-bucket deletion lower upper bounds Dechter max CSP max marginals conditioning relaxed problems two-sided
+27. "graph sandwich" monotone graph property sandwich Golumbic independent set graph completion probe NP trivial edges sandwich paper
+28. "maximum clique interdiction problem" Cordone furini Martin pdf inequalities most vital nodes
+29. "interdiction games and monotonicity" theorem branch cut INFORMS journal Benders independent system Fischetti
+30. "conflict graph" "routing" wire candidates path pattern single pin net conflict graph set packing detailed routing ILP PCB escape routing optimally conflicts nets
+31. "independent set" "regret" uncertain edges optimization graph maximum independent set uncertain conflicts robust solution graph sandwich regret minmax regret
+32. "combinatorial interdiction" "uncertain" follower optimal solution set packing worst case regret partial information monotone decision dependent constraints robust independent sets regret interval uncertainty scenario
+33. "interdiction" "interdiction cuts" strengthening set packing improving maximal cliques graphs clique interdiction alternate solutions generalized cuts
+34. "regret" "induced scenario" interval min max regret robust combinatorial optimization worst case feasible solution proof uncertainty endpoint Averbakh
+35. "graph sandwich" "independence number" blocker uncertainty unknown edges possible necessary maximum independent set difference optimization probe graphs
+36. "clique interdiction" restricted information maximum stable set "uncertainty" monotone edge deletions "regret" graphs
+37. "Generalized interdiction cuts" "monotone" Blom interdiction games packing follower feasible solutions solution set
+38. "backup" "interdiction cuts" generalized down monotone fortification Blom backup sets extended Fenchel follower backup partition combinatorial optimization 2025
+39. "graph sandwich problem" independence number "well-covered" difference maximum independent sets vertex deletion tight bounds strong stable possible maximum independent set unknown adjacencies
+40. "incomplete" "constraint satisfaction" preferences uncertainty possible optimal necessary optimal assignments minmax regret preferences completions maxcsp soft constraints
+41. "partially defined" combinatorial optimisation constraint optimization "regret" possible optimal solution incomplete constraints regret minimization uncertainty Boutilier
+42. "combinatorial optimization" maximum difference "two optimal values" uncertainty scenarios constraints regret maximization regret graph partial optimization same scenario data independent set paired instances
+43. 图论 最大独立集 删点 阻塞集 未知边 上下界 独立数 差 图三明治问题 论文
+44. "routing" "routability" "maximum independent set" net candidate routes PCBs wire conflict graph maximum number routed nets integer programming
+45. "maximum independent set" partial edge information graph completions regret "independence number" vertex removal sensitivity worst case induced subgraph difference uncertainty
