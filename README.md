@@ -4,7 +4,11 @@
 
 从已验收的原理图开始，模型可以提出机电方案、摆放器件，在布线受阻后重排功能组，并从已有铜线继续工作。每次尝试保留独立快照，便于比较和回退。
 
-[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [布线算法研究](research/joint-routing-loss/)
+[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [布线算法研究](research/joint-routing-loss/) · [TPS63070 看图复盘](docs/tps63070-review/)
+
+## 同一张原理图，排针为什么摆在这里？
+
+[TPS63070 升降压板图文复盘](docs/tps63070-review/) 收录七份主对照和两份极简提示样本。对齐顶层、背面与内层后，能看出原评审漏掉的取舍。排针在下方的 B1，输入线却在背面绕远。排针靠左的 B3，输出有整片内层铜面。文中保留了人工质疑、复核后的修正，以及同板返工实际改变的部分。
 
 ## 初期研究成果 · 多网联合布线
 
