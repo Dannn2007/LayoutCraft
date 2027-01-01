@@ -262,4 +262,7 @@ def feedback(w,job,brief,report):
                                                set(y["refs"]).intersection(x["refs"])][:4])
                                   for x in across[:4]]
             out["next"]="Use shared endpoints to form one group with relations:[...] in rearrange. Consider strengths.other/from_job. Compare a new real route with saved and donor. Explain remaining risk if stopping."
+        from . import review_decision
+        if review_decision.enabled(w):
+            out["next"]="Choose freely among copper edits, placement, module moves, or keeping a saved board. Compare matched loads and both legs. No preferred move type."
     return out

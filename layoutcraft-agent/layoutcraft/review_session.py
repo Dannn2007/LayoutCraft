@@ -14,6 +14,8 @@ from .project import CLI, MM, bridge, canonical, contract, digest, execute, impo
 from .review_permissions import apply_request, classify
 from . import review_repair as repair
 from . import review_branch as branch_tools
+from . import review_copper
+from .dependencies import sheets, stage
 
 
 def load(path):
@@ -125,7 +127,7 @@ def legalize(d, requested, movable, allowance):
     return poses, errors
 
 
-def prepare(source, spec):
+def prepare(source, spec, inherited=None):
     d = deepcopy(source)
     raw = dict(size_mm=spec["size_mm"],layers=spec["layers"],plane_nets=spec["planes"],
                width_mm=spec.get("width_mm",0.2),clearance_mm=spec.get("clearance_mm",0.2),
@@ -156,6 +158,8 @@ def prepare(source, spec):
     d["fanout_order"] = fabrication.escapes(d)
     d["route_first"] = list(dict.fromkeys(c["critical"]+d["fanout_order"]["sequence"]+objectives.priority(d)))
     rulebook.attach(d,{})
+    if "protect" in spec or inherited:
+        review_copper.protect(d,spec.get("protect",{}),inherited)
     return d
 
 
@@ -178,6 +182,7 @@ def write_board(folder,sch,d,p,wire):
     folder.mkdir()
     source = folder/sch.name
     shutil.copyfile(sch,source)
+    stage(sch,source,d)
     pcb = source.with_suffix(".kicad_pcb")
     c = d["c"]
     save(folder/"snapshot.json",dict(candidate=p,copper=wire))
@@ -221,10 +226,11 @@ class Workspace:
             (root/child).mkdir()
         sch=root/"input"/schematic.name
         shutil.copyfile(schematic,sch)
+        stage(schematic,sch,{"sheets":sheets(schematic)})
         source=import_design(sch,{},root/"evidence")
         save(root/"evidence"/"source.json",source)
         save(root/"run.json",dict(sch=sch.name,source=sha(sch),source_data=digest(source),budget=budget,
-                                   created=time.time(),tool_version=2))
+                                   created=time.time(),tool_version=2,contact_feedback=1))
         return cls(root)
 
     def __init__(self,root):
@@ -234,6 +240,8 @@ class Workspace:
         self.source=load(self.root/"evidence"/"source.json")
         if sha(self.sch)!=self.manifest["source"] or digest(self.source)!=self.manifest["source_data"]:
             raise ValueError("Changed input")
+        if self.source.get("sheets") and sheets(self.sch)!=self.source["sheets"]:
+            raise ValueError("Changed schematic dependency")
         self.jobs=self.root/"jobs"
 
     def remaining(self):
@@ -329,14 +337,15 @@ class Workspace:
             base_placement=p
             spec=load(self.folder(r["layout"])/"spec.json")
             old=centers(d,p["poses"])
-        if set(proposal)-{"centers","size_mm","layers","planes","widths","priority","edge_side","via_mm","width_mm","clearance_mm","intent"}:
+        if set(proposal)-{"centers","size_mm","layers","planes","widths","priority","edge_side","via_mm","width_mm","clearance_mm","intent","protect"}:
             raise ValueError("Unexpected proposal fields")
         requested=old|proposal.get("centers",{})
         spec.update(proposal)
         spec["centers"]=requested
         # A position-only branch must inherit its parent's exact copper policy.
         legacy = bool(base) and "reference_overlay" not in d
-        d=prepare(self.source,spec)
+        d=prepare(self.source,spec,d.get("protect") if base else None)
+        if "protect" in d:spec["protect"]=d["protect"]
         if legacy:
             d.pop("reference_overlay")
         poses,errors=legalize(d,requested,set(proposal.get("centers",{})),adjust_mm)
@@ -364,7 +373,8 @@ class Workspace:
             fabrication=fab["issues"],access=report["mating"],violations=report["violations"],
             estimated_crossings=p["topology"]["crossings"],peak_load=p["metrics"]["peak_load"],
             reference_overlay=pdn.reference(d,for_pour=True),
-            estimates_only=True,board=[spec["size_mm"],spec["layers"],spec["planes"]]))
+            estimates_only=True,board=[spec["size_mm"],spec["layers"],spec["planes"]],
+            **({"protect":d["protect"]} if "protect" in d else {})))
 
     def repair_plan(self,job,layout,release,trial):
         src,r,original,old=self.state(job)
@@ -372,6 +382,10 @@ class Workspace:
         branch_tools.rooted(self,job)
         branch_tools.rooted(self,layout,layout=True)
         _,target,strict,p=self.state(layout)
+        if strict!=original and "protect" in strict:
+            # Permit a stricter descendant without forcing a complete reroute.
+            original=deepcopy(original)
+            review_copper.protect(original,strict["protect"],original.get("protect"))
         if target["status"]!="READY" or target["layout"]!=layout or strict!=original:
             raise ValueError("Need a READY layout under the same design contract. Use route for contract changes")
         allowed=self.manifest.get("allow_project_trial",False)
@@ -398,26 +412,28 @@ class Workspace:
         info.update(layout=layout)
         return info,seed,intent
 
-    def resume(self,job,expectation,release=None,layout=0,promote=None,seconds=90,attempt=0,trial=None,preview=False,negotiate=False,reuse_planes=None,*,forecast=None):
+    def resume(self,job,expectation,release=None,layout=0,promote=None,seconds=90,attempt=0,trial=None,preview=False,negotiate=False,reuse_planes=None,*,forecast=None,copper=None):
         if not expectation.strip():
             raise ValueError("Give the engineering prediction")
         branch=self.repair_plan(job,layout,release or [],trial)
         info=branch[0]
+        if copper is not None and (reuse_planes or preview):
+            raise ValueError("Preview or reuse planes separately from a copper experiment")
         reuse=None
         if reuse_planes:
             from .review_planes import source_for
             reuse=source_for(self,job,info,reuse_planes,trial)
         if preview:
             return dict(preview=True,**({"reuse_sources":{k:v["job"] for k,v in reuse["by_net"].items()}} if reuse else {}),**{k:v for k,v in info.items() if k!="locked"})
-        if not info["search"]:
+        if not info["search"] and copper is None:
             raise ValueError("No open nets. Specify release or a changed layout")
         if set(promote or [])-set(info["search"]):
             raise ValueError("Promote only nets in the preview search set")
         return self.route(info["layout"],expectation,promote,seconds,attempt=attempt,trial=trial,
-                          branch=branch,release=release or [],negotiate=negotiate,reuse=reuse,forecast=forecast)
+                          branch=branch,release=release or [],negotiate=negotiate,reuse=reuse,forecast=forecast,copper=copper)
 
     def route(self,layout,expectation,promote=None,seconds=90,launch=-1,order=0,share=True,attempt=0,trial=None,
-              *,branch=None,release=None,negotiate=False,reuse=None,forecast=None):
+              *,branch=None,release=None,negotiate=False,reuse=None,forecast=None,copper=None):
         if self.manifest.get("repair_anchor") and not branch:
             raise ValueError("Use resume from the pinned job or a descendant")
         f,r,d,p=self.state(layout)
@@ -434,6 +450,7 @@ class Workspace:
         strict=d
         d=apply_request(strict,trial,authorized)
         params=dict(expectation=expectation,promote=promote,seconds=seconds,attempt=attempt,trial=trial)
+        if copper is not None:params["copper"]=copper
         extra={}
         if branch:
             info,seed,intent=branch
@@ -451,23 +468,45 @@ class Workspace:
         save(g/"pre-route.json",report)
         start=time.monotonic()
         deadline=start+min(seconds,self.remaining())
-        try:
+        if copper is not None:
+            parent={"tracks":[],"vias":[]}
             if branch:
+                src,old=self.checked(info["source"])
+                parent=load(src/("partial.json" if old.get("partial_map") else "measured.json"))
+            try:
+                seed,joint=review_copper.plan(d,p,report,layout,seed if branch else {},parent,copper,deadline,promote or [])
+            except (ValueError,TimeoutError) as exc:
+                return self.commit(g,dict(layout=layout,status="TIMEOUT" if isinstance(exc,TimeoutError) else "BLOCKED",
+                                          copper_error=str(exc),seconds=round(time.monotonic()-start,2)))
+            save(g/"joint.json",joint)
+            extra["joint"]={k:v for k,v in joint.items() if k!="signatures"}
+            if seed is None:
+                return self.commit(g,dict(layout=layout,status="BLOCKED",seconds=round(time.monotonic()-start,2),**extra))
+            if branch:
+                changed={n for n,h in joint["signatures"].items() if info["locked"].get(n)!=h}
+                for n in sorted(changed):
+                    info["locked"].pop(n,None)
+                    info["reasons"].setdefault(n,[]).append("local copper proposal")
+                info["retained"]=sorted(set(info["retained"])-changed)
+                info["search"]=sorted(set(info["search"])-set(joint["selected"]))
+                save(g/"repair.json",info)
+        try:
+            if branch or copper is not None:
                 raw=router._route(d,p,report,layout,attempt,deadline,step=router.routing_step(d,p,100000),
                                   priority=promote or [],resume=seed,negotiate=negotiate,**({"reuse":reuse} if reuse else {}))
+            else:
+                step=100000 if launch<0 else router.routing_step(d,p,100000)
+                raw=router.route(d,p,report,layout,attempt,deadline,step=step,priority=promote or [])
+            if branch:
                 original=raw
-                raw,receipt=repair.canonical_copper(original,info["locked"])
+                locked=info["locked"] if copper is None else {**info["locked"],**joint["signatures"]}
+                raw,receipt=repair.canonical_copper(original,locked)
                 if receipt:
                     save(g/"before-canonical.json",original)
                     save(g/"canonical.json",receipt)
                     extra["canonical"]=receipt
                 repair.refill(d,p,raw,intent)
                 repair.check(info,raw)
-            elif launch<0:
-                raw=router.route(d,p,report,layout,attempt,deadline,step=100000,priority=promote or [])
-            else:
-                step=router.routing_step(d,p,100000)
-                raw=router.route(d,p,report,layout,attempt,deadline,step=step,priority=promote or [])
         except (router.NoRoute,TimeoutError) as ex:
             log=getattr(ex,"progress",{})
             failure=dict(net=getattr(ex,"net",None),reason=str(ex),progress=log)
@@ -480,13 +519,11 @@ class Workspace:
             completed=set(log.get("order",[]))
             remaining=[n for n,v in d["nets"].items() if len(v)>1 and n not in completed]
             available="partial_copper" in log
-            if branch:
-                if not available:
-                    raise ValueError("Missing partial repair evidence") from ex
+            if branch and available:
                 if intent:
                     log["partial_copper"]["resume_power"]=intent
                 save(g/"failure.json",failure)
-                extra=dict(continuity=repair.check(info,log["partial_copper"]),stalled=log.get("stalled",{}))
+                extra.update(continuity=repair.check(info,log["partial_copper"]),stalled=log.get("stalled",{}))
             if available:
                 save(g/"partial.json",log["partial_copper"])
                 if net in d["nets"]:
@@ -513,6 +550,15 @@ class Workspace:
         save(g/"raw.json",raw)
         if branch:
             variants=[("preserved",raw)]
+        elif copper is not None:
+            # Keep normal power/ground fill options only if chosen copper is intact.
+            variants=[]
+            optimized=power.optimize(d,p,deepcopy(raw),deadline)
+            for key,wire in pdn.variants(d,p,raw,optimized):
+                hashes=repair.signatures(wire)
+                if all(hashes.get(n)==h for n,h in joint["signatures"].items()):
+                    variants.append((key,wire))
+            if not variants:variants=[("designed",raw)]
         else:
             optimized=power.optimize(d,p,raw,deadline)
             save(g/"optimized.json",optimized)
@@ -528,6 +574,11 @@ class Workspace:
         measured=dict(tracks=back["tracks"],vias=[[n,pt] for n,pt,*_ in back["vias"]])
         if branch:
             extra.update(continuity=repair.check(info,measured))
+        if copper is not None:
+            hashes=repair.signatures(measured)
+            extra["copper_mismatch"]=[n for n,h in joint["signatures"].items() if hashes.get(n)!=h]
+            if extra["copper_mismatch"]:status="FAIL"
+        if "protection" in v:extra["protection"]=v["protection"]
         save(g/"measured.json",measured)
         summary=net_summary(measured)
         save(g/"net-summary.json",summary)
@@ -562,6 +613,7 @@ class Workspace:
         return dict(job=job,basis=kind,view=view,exact_pads_mm=[
             [a["ref"]+"."+a["pin"],a["net"],a["x"]/MM,a["y"]/MM] for a in geometry.pads(d,p["poses"])
             if (net and a["net"]==net) or a["ref"] in refs],
+            copper_policy_nm=d["policy"].get(net),protect=d.get("protect",{}),
             tracks_nm=[t for t in (wire or {}).get("tracks",[]) if t[0]==net],
             vias_nm=[t for t in (wire or {}).get("vias",[]) if t[0]==net])
 
@@ -590,6 +642,7 @@ class Workspace:
 
     def evidence(self,job,topic):
         f,r,d,p=self.state(job)
+        if topic=="joint" and "joint" in r:return load(f/"joint.json")
         if topic=="repair":
             if "continuity" in r:
                 return load(f/"repair.json")
@@ -678,6 +731,7 @@ class Workspace:
         target.mkdir()
         for path in [actual, self.sch]:
             shutil.copyfile(path,target/path.name)
+        stage(self.sch,target/self.sch.name,d)
         selection=dict(job=job,layout=r["layout"],status=verdict,**sim,trial=trial,review=review,board=actual.name,
                        board_sha256=sha(target/actual.name),source_sha256=sha(target/self.sch.name))
         save(self.root/"selection.json",selection)

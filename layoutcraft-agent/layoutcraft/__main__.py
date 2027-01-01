@@ -82,6 +82,22 @@ def audit(run):
 def parser():
     cli=argparse.ArgumentParser(prog="layoutcraft")
     sub=cli.add_subparsers(dest="cmd",required=True)
+    inc=sub.add_parser("repair-incremental",help="Add copper to a partially routed two-layer KiCad project")
+    inc.add_argument("pcb")
+    inc.add_argument("--out",required=True)
+    inc.add_argument("--policy",help="JSON protection policy. Default locks all zone fills.")
+    inc.add_argument("--net",action="append",default=[],help="Restrict to these signals. Default discovers all open signals.")
+    inc.add_argument("--seconds",type=int,default=300)
+    inc.add_argument("--strategy",choices=["joint","certified","negotiated","pool","legacy"],default="joint",
+                     help="Joint with face protection, certified search only, negotiation, pooled paths, or legacy")
+    patch=sub.add_parser("repair-signal",help="Route one empty net on a frozen two-layer KiCad board")
+    patch.add_argument("pcb")
+    patch.add_argument("--out",required=True)
+    patch.add_argument("--net",required=True)
+    patch.add_argument("--protect",action="append",default=[],help="Preserve this connected pour exactly")
+    patch.add_argument("--engine",choices=["native","freerouting"],default="native")
+    patch.add_argument("--planner",choices=["local","deepseek-flash"],default="local")
+    patch.add_argument("--seconds",type=int,default=300)
     design=sub.add_parser("design",help="Plan, place, route and verify a KiCad schematic")
     design.add_argument("schematic")
     design.add_argument("--library-map",help="Opt-in pinned footprint catalog for engineering prototypes")
@@ -131,6 +147,15 @@ def parser():
 
 def main():
     opt=parser().parse_args()
+    if opt.cmd=="repair-incremental":
+        policy=json.loads(Path(opt.policy).read_text()) if opt.policy else {}
+        result=Agent.repair_incremental(opt.pcb,opt.out,policy,opt.net,opt.seconds,opt.strategy)
+        print(json.dumps(result,ensure_ascii=False))
+        return 0 if result["status"] in ("TARGETS_CONNECTED","NO_TARGETS") else 2
+    if opt.cmd=="repair-signal":
+        result=Agent.repair_signal(opt.pcb,opt.out,opt.net,opt.protect,opt.seconds,opt.engine,opt.planner)
+        print(json.dumps(result,ensure_ascii=False))
+        return 0 if result["status"]=="SIGNAL_CONNECTED" else 2
     if opt.cmd=="research":
         from .vendor_docs import research
         try: result=research(opt.mpn.upper(),opt.datasheets)

@@ -11,7 +11,7 @@ from .power_metrics import Metal, Network, STEP, MM
 from .spice import Unverified
 
 DEFAULTS = dict(esr_mohm=30., esl_nh=1., source_mohm=100., source_nh=20., copper_um=35.)
-RANGES = dict(voltage_v=(.1,100), step_ma=(.1,50000), rise_ns=(2,5000),
+RANGES = dict(voltage_v=(.1,100), step_ma=(.1,50000), rise_ns=(2,10000),
               esr_mohm=(.01,5000), esl_nh=(.01,100), source_mohm=(.1,5000),
               source_nh=(.1,2000), copper_um=(9,210))
 REQUIRED = {"supply","return_pin","capacitor","voltage_v","step_ma","rise_ns"}

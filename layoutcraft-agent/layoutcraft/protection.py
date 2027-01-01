@@ -124,3 +124,4 @@ def cost(m):
     return round(risk(m)+pd['signals']['gap_mm']*.5+.5*pd['functional']['gap_mm']+
         m['power_copper']['loop_total_mm']+.5*(pd['worst_squares'] or 0)+2*m['total']['vias']+
         .08*m['total']['mm']+.015*m['area_mm2']+2*m['mechanical']['excess_mm'],5)
+

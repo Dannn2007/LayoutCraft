@@ -68,3 +68,4 @@ def classify(strict, request, authorized):
         else:
             return "FAIL"
     return "CONDITIONAL"
+

@@ -1,5 +1,7 @@
 # 用原理图开始，让模型在已有铜线上继续工作
 
+> 本页记录旧版 MCP 入口，需使用 `--legacy`。当前默认流程见 [R71 原生工程指南](../layoutcraft-agent/P8-decision.md)。
+
 [返回首页](../README.md) · [查看一次实际续布与调长](stm32-usb.md)
 
 ## 1. 选择入口
@@ -7,7 +9,7 @@
 | 目标 | 入口 | 对已有工作的处理 |
 | --- | --- | --- |
 | 纯内核或通用模型 API | `python3 -B -m layoutcraft design` | 新任务，支持内核基线对照 |
-| Claude Code 中的 DeepSeek 独立设计 | `python3 -B -m layoutcraft.review_run` | 从原理图创建独立作业目录 |
+| Claude Code 中的 DeepSeek 独立设计 | `python3 -B -m layoutcraft.review_run --legacy` | 从原理图创建独立作业目录 |
 | 电路分析、选版和自主返工 | 同一入口加 [`--engineering`](engineering.md) | 从新原理图会话开始，在同一会话内比较与回退 |
 | 从部分布线继续 | 同一入口加 `--strict-continuation` 和 `--checkpoint` | 复制已封存历史，仅从指定分支继续，禁用整板布线工具 |
 | 给已交付板局部调长 | 再加 `--post-review` 和 `--tune-spec` | 锁定交付板、端点与可改网络，仅允许原生调长 |
@@ -31,7 +33,7 @@
 ```sh
 export BOARD="/path/to/your-board.kicad_sch"
 export WORK="$HOME/LayoutCraft-runs"
-python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/review-01" --seconds 1200
+python3 -B -m layoutcraft.review_run --legacy "$BOARD" "$WORK/review-01" --seconds 1200
 ```
 
 模型自行提出机电方案、元件位姿和走线策略。框架提供文字化观测、确定性计算和独立验证。默认项目约束包括 MCU 本体投影内禁过孔铜环，晶振与 MCU 同面且振荡线不换层。适用器件的识别依据见 [mcu_rules.py](../layoutcraft-agent/layoutcraft/mcu_rules.py)。这些是本框架的设计约束，使用前应确认符合目标项目。
@@ -51,7 +53,7 @@ python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/review-01" --seconds 1200
 
 ```sh
 PARTIAL_JOB=11
-python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/review-02" \
+python3 -B -m layoutcraft.review_run --legacy "$BOARD" "$WORK/review-02" \
   --strict-continuation "$WORK/review-01" --checkpoint "$PARTIAL_JOB" --seconds 900
 ```
 
@@ -80,7 +82,7 @@ python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/review-02" \
 
 ```sh
 SELECTED_JOB=87
-python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/tune-01" \
+python3 -B -m layoutcraft.review_run --legacy "$BOARD" "$WORK/tune-01" \
   --strict-continuation "$WORK/review-02" --checkpoint "$SELECTED_JOB" \
   --post-review --tune-spec "$WORK/ports.json" --seconds 480
 ```

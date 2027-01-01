@@ -171,6 +171,7 @@ def signature(d):
     if "rules" not in d:return None
     keys=[d["rules"],d["policy"]]
     if d.get("mcu_rules"):keys.append(d["mcu_rules"])
+    if d.get("protect"):keys.append(d["protect"])
     return digest(keys)
 
 def postflight(pcb,d,out,domain,copper=None):

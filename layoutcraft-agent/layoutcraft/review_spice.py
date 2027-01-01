@@ -10,6 +10,7 @@ from .review_session import Workspace, load
 from .rulebook import collect
 
 LIMITS = ("Conditional single-port pulse only. DC copper = 0.1mm mesh, 20C, ideal barrels. "
+          "A load edge does not test local switching edges. Other stimuli are unknown. "
           "Repeated pins: separate single-contact cases [XY rank from zero,count], no current split. Inductance slopes are assumptions, not extraction. No whole circuit, EMI, loop stability, "
           "thermal, ADC accuracy, motor dynamics or hardware sign-off.")
 POLICY = """自行按电路风险决定是否求助外部仿真，不按模型大小决定。开关升降压、功率电源、电机桥等复杂设计，可用 external_review 对照独立开源检查器，先用 simulators 查询工具，明确想验证的工况，选适用的 simulate 实际运行，缺模型或无适用工具要记录具体缺口。简单电路可以自行跳过。design_brief 的 simulation 填 risk（complex/simple）、reason、需要复测的 probes 和 gap（无法验证的问题）。布通后 assess 自动复测预先选择的 port 工况。regen 是独立的原理图级电荷估算，只在 simulate 调用。按实际结果判断改动与副作用，复审时交代仿真假设、异常和盲区。局部假设和参考电路均不能证明整板实物性能。"""
@@ -56,8 +57,16 @@ def decision(w, data):
     return dict(risk=risk,reason=reason,probes=probes,gap=gap)
 
 
+def condition(c):
+    """Use each expanded physical stimulus, including nominal assumptions."""
+    keys = ("supply","return_pin","capacitor","step_ma","rise_ns","voltage_v",
+            "cap_f","sense_pair","assumed",*copper.DEFAULTS)
+    return {k:c[k] for k in keys if k in c}
+
+
 def _row(c, backend, m=None, aliases=None):
     row = dict(port=[c["supply"],c["return_pin"],c["capacitor"]],status="UNVERIFIED")
+    row["condition"]=condition(c)
     if "contacts" in c:
         row["contacts"]=c["contacts"]
     traces = []
@@ -84,7 +93,8 @@ def _row(c, backend, m=None, aliases=None):
 
 
 def identity(w,job,probes):
-    cases = copper.normalize(w.source,probes,physical=w.manifest.get("phase6",{}).get("version",1)>=2)
+    physical=bool(w.manifest.get("contact_feedback") or w.manifest.get("phase6",{}).get("version",1)>=2)
+    cases = copper.normalize(w.source,probes,physical=physical)
     if sha(w.sch)!=w.manifest["source"] or digest(w.source)!=w.manifest["source_data"]:
         raise ValueError("Changed simulation input")
     if type(job)!=int or job<0:
@@ -162,12 +172,22 @@ def compare(new,old):
         not new.get("board") or not old.get("board") or new["conditions"]!=old["conditions"]
         or new["ngspice"]!=old["ngspice"]):
         return dict(status="UNVERIFIED",reason="Incompatible or incomplete evidence")
+    if not new.get("rows") or len(new["rows"])!=len(old.get("rows",[])):
+        return dict(status="UNVERIFIED",reason="Incomplete contact coverage")
     rows = []
     for a,b in zip(new["rows"],old["rows"],strict=True):
+        if (any(a.get(k)!=b.get(k) for k in ("port","contacts","condition","sense_pair"))
+                or any(t.get("status")!="COMPUTED" or not t.get("condition") or
+                       [v.get("nh_per_mm") for v in t.get("cases",[])]!=list(copper.SLOPES)
+                       for t in (a,b))):
+            return dict(status="UNVERIFIED",reason="Unmatched stimulus, contact or parasitic cases")
         changes = [dict(nh_per_mm=x["nh_per_mm"],
                     **{k:round(x[k]-y[k],6) for k in ("droop_mv","overshoot_mv","pulse_ir_mv")})
                    for x,y in zip(a["cases"],b["cases"],strict=True)]
-        row = dict(port=a["port"], delta=changes)
+        row = dict(port=a["port"],condition=a["condition"],delta=changes)
+        if all(t.get("copper") for t in (a,b)):
+            row["copper_delta"] = {k:round(a["copper"][k]-b["copper"][k],7)
+                                   for k in ("series_mohm","projected_mm")}
         if "contacts" in a:
             row["contacts"]=a["contacts"]
         if "ground_ir_uv" in a:
@@ -205,7 +225,10 @@ def consult(w,job=0,other=0,probes=None,bench="port"):
         return dict({k:v for k,v in result.items() if k not in ("evidence","waveform")},record=token)
     if bench!="port":
         raise ValueError("Unsupported bench. Use simulators to inspect available models.")
-    if probes is None:
+    if probes is None and w.manifest.get("minimal"):
+        from .review_minimal import last_probes
+        probes = last_probes(w)
+    elif probes is None and (w.manifest.get("phase6") or w.manifest.get("engineering")):
         from .review_intent import frozen
         probes = frozen(w).get("simulation",{}).get("probes")
     if not probes:

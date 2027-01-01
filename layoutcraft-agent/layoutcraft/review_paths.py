@@ -11,16 +11,42 @@ def measure(w,i,links):
     if r.get("partial_map"):read=load(f/"partial.json")
     elif r.get("variant"):read=load(f/"measured.json")
     else:raise ValueError("Require a copper job")
-    if r.get("variant") and w.manifest.get("phase6",{}).get("version",1)>=2:
+    if r.get("variant") and (w.manifest.get("contact_feedback") or w.manifest.get("phase6",{}).get("version",1)>=2):
         from .review_circuit import copper
         from .review_intent import pin
-        if any(a==b or not pin(d,a) or pin(d,a)!=pin(d,b) for a,b in links):
-            raise ValueError("Use two distinct terminals on a common net")
+        accepted=set()
+        invalid={}
+        for idx,(a,b) in enumerate(links):
+            try:
+                net=pin(d,a)
+                if a==b or not net or net!=pin(d,b):
+                    raise ValueError("Use two distinct terminals on a common net")
+                accepted.add((a,b))
+            except ValueError as exc:
+                if not w.manifest.get("contact_feedback"):raise
+                invalid[idx]=str(exc)
         details={}
-        values,_=copper(w,f,r,d,sorted({(a,b) for a,b in links}),details)
-        return dict(rows=[dict(start=a,end=b,net=pin(d,a),projected_mm=values[a,b],
-                               contacts_mm=details.get((a,b))) for a,b in links],
-                    partial=False, limits="Minimum of all contact paths, 0.1mm refilled mesh including pours. Incomplete=null.")
+        values=copper(w,f,r,d,sorted(accepted),details)[0] if accepted else {}
+        from .review_terminals import contacts
+        def count(k):
+            ref,num=k.rsplit(".",1)
+            return len(contacts(d["items"][ref],num))
+        result=[]
+        for idx,(a,b) in enumerate(links):
+            if idx in invalid:
+                result.append(dict(start=a,end=b,net=None,status="INVALID",error=invalid[idx],
+                                   projected_mm=None,max_projected_mm=None,contacts_mm=None,contact_shape=None))
+                continue
+            samples=details.get((a,b))
+            dims=[count(a),count(b)]
+            ok=bool(samples) and len(samples)==math.prod(dims)
+            result.append(dict(start=a,end=b,net=pin(d,a),contact_shape=dims,
+                               projected_mm=values[a,b] if ok else None,
+                               max_projected_mm=max(samples) if ok else None,
+                               contacts_mm=samples if ok else None,
+                               status="COMPUTED" if ok else "UNVERIFIED"))
+        return dict(rows=result,partial=False,invalid_links=len(invalid),
+            limits="XY contact order, source major. Min and max over all pairs on a 0.1mm refilled mesh including pours. Missing=null. Not the strict track-centreline guard.")
     pads={}
     for pad in geometry.pads(d,p["poses"]):
         key=(pad["ref"],pad["pin"])

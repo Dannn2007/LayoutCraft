@@ -75,7 +75,26 @@ def provider(*,isolated_server=False):
     return url,model,key or os.environ["DEEPSEEK_API_KEY"]
 
 
-def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint=0,objective="",review_retry=False,post_review=False,tune_spec=None,engineering=False,compact=False,scorecard=None,guidance=True):
+def run(root,sch,seconds=None,*,objective=None,engineering=False,minimal=False,native=None,libs=(),
+        resume=None,from_version=None,review=None,references=(),fresh_review=False,layout_only=False,**legacy):
+    """Use the same native execution boundary as the CLI. Never fall back silently."""
+    if root is None or sch is None or legacy:
+        raise ValueError("Provide a schematic and a new output directory. Historical actions require legacy_run.")
+    if sum((engineering,minimal,native is not None))>1:
+        raise ValueError("Specify only one native mode")
+    from . import review_native
+    mode=native if native is not None else ("full" if engineering else "basic" if minimal else "project")
+    if mode!="project":
+        if mode not in review_native.HELP:raise ValueError("Unknown native mode")
+        if seconds is None:seconds=900
+    return review_native.run(sch,root,mode,seconds,objective,libs,
+                             resume=resume,from_version=from_version,review=review,references=references,
+                             fresh_review=fresh_review,layout_only=layout_only)
+
+
+def legacy_run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint=0,objective="",review_retry=False,post_review=False,tune_spec=None,engineering=False,compact=False,scorecard=None,guidance=True,minimal=False):
+    if minimal and (engineering or tune_spec or post_review or continuation or strict_continuation or checkpoint or review_retry):
+        raise ValueError("Use --minimal only on an independent schematic design")
     if scorecard and not engineering:raise ValueError("Use --engineering with --scorecard")
     if compact and not engineering:raise ValueError("Use compact only in a fresh engineering run")
     if engineering and (tune_spec or post_review or continuation or strict_continuation or checkpoint or objective or review_retry):
@@ -129,32 +148,35 @@ def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint
     ev=w.root/"evidence"
     names=["mcp__lc__"+t for t in TOOLS if not (checkpoint and t=="route")]
     if tune_spec:names=["mcp__lc__"+t for t in review_tuning.TOOLS]
+    if minimal:
+        from . import review_minimal,review_intent
+        review_minimal.enable(w)
+        system=review_intent.SYSTEM
+        names=["mcp__lc__"+t for t in review_minimal.TOOLS]
+        task=(TASK.splitlines()[0]+"\n"+TASK.splitlines()[1]+"\n"+review_minimal.PROMPT+
+              f" 自主评审返工，预算 {seconds} 秒。用 deliver 封存自己选定的严格 PASS，说明证据和未验证风险。")
+        if objective.strip():task+="\n"+objective.strip()
     if engineering:
         from . import review_intent as intent
-        from . import review_spice
-        system,task=intent.SYSTEM,intent.task(seconds,compact)+"\n"+review_spice.POLICY
+        from . import review_decision
+        system=intent.SYSTEM
+        task=intent.TASK.split("\n")[0]+("\n"+intent.COMPACT if compact else "")+f" 预算 {seconds} 秒。\n"+review_decision.ENGINEERING_PROMPT
+        if objective.strip():
+            task+="\n本次用户目标与验收范围（严格规则继续生效）\n"+objective.strip()
         from . import review_score
         spec=review_score.validate(json.loads(Path(scorecard).read_text())) if scorecard else review_score.template()
         w.manifest.update(simulation_policy=1,scorecard=spec,scorecard_hash=digest(spec))
-        task+="\n开工先用 score() 查看本次目标，复审时看 assess(job,other) 的六维评分、逐项退化和证据缺口。硬要求失败先返工。HOLD 只能提交候选，不能声称已通过产品验收。"
         if compact:w.manifest["compact"]=True
         from . import review_circuit
-        task=task.replace(intent.task(seconds,compact),intent.TASK.split("\n")[0]+("\n"+intent.COMPACT if compact else "")+f" 预算 {seconds} 秒。")+"\n"+review_circuit.design_prompt()
-        task=task.replace("重点关注原目标和退化","同时核对原目标、收益、代价与未知")
-        task=task.replace("失败或退化用","失败或代价不可接受时用")
-        task+="\n"+review_circuit.trade.GUIDANCE
-        task+="\n"+review_circuit.impact.GUIDANCE
-        w.manifest["phase6"]=dict(version=6,model=model,host="claude")
+        w.manifest["phase6"]=dict(version=9,model=model,host="claude")
         names+=["mcp__lc__"+n for n in intent.EXTRA+review_circuit.TOOLS+("anchor","confirm_design")]
         w.manifest["engineering"]=True
         if guidance:
-            from .review_guidance import PROMPT
             from .review_knowledge import snapshot
             from .review_module import skill
             w.manifest["electrical_guidance"]=1
             w.manifest["module_guides"]=snapshot()
             w.manifest["module_skill"]=skill()
-            task+="\n"+PROMPT
         save(w.root/"run.json",w.manifest)
     project=Path(__file__).resolve().parent.parent
     tool_env={"PATH":os.environ["PATH"],"HOME":str(Path.home()),"LANG":"en_US.UTF-8",
@@ -213,12 +235,17 @@ def run(root,sch,seconds,continuation=None,*,strict_continuation=None,checkpoint
 
 
 if __name__=="__main__":
+    if "--legacy" not in sys.argv[1:]:
+        from .review_native import main
+        sys.exit(main())
+    sys.argv.remove("--legacy")
     parser=argparse.ArgumentParser()
     parser.add_argument("schematic",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("--seconds",type=int,default=1800)
     parser.add_argument("--checkpoint",type=int,default=0,help="Pin a strict partial route and branch from it")
     parser.add_argument("--engineering",action="store_true",help="Includes an extra tool-free Claude Code review with the same configured model on candidate boards")
+    parser.add_argument("--minimal",action="store_true",help="Optional snapshot comparisons and probe replay without prescribed design steps")
     parser.add_argument("--no-guidance",action="store_true",help="Keep the original engineering context without electrical guidance")
     parser.add_argument("--scorecard",type=Path,help="Evaluator-owned goals JSON, frozen before engineering run")
     parser.add_argument("--compact",action="store_true",help="Prefer compact placement and two copper layers if feasible. No board-specific hints.")
@@ -232,5 +259,5 @@ if __name__=="__main__":
     modes.add_argument("--authorized-continuation",type=Path,
                         help="Only after explicit permission. Carry the model's own failed strict run into a fresh session.")
     opt=parser.parse_args()
-    sys.exit(run(opt.out,opt.schematic.resolve(),opt.seconds,opt.authorized_continuation,
-                 strict_continuation=opt.strict_continuation,checkpoint=opt.checkpoint,objective=opt.objective,review_retry=opt.review_retry,post_review=opt.post_review,tune_spec=opt.tune_spec,engineering=opt.engineering,compact=opt.compact,scorecard=opt.scorecard,guidance=not opt.no_guidance))
+    sys.exit(legacy_run(opt.out,opt.schematic.resolve(),opt.seconds,opt.authorized_continuation,
+                 strict_continuation=opt.strict_continuation,checkpoint=opt.checkpoint,objective=opt.objective,review_retry=opt.review_retry,post_review=opt.post_review,tune_spec=opt.tune_spec,engineering=opt.engineering,compact=opt.compact,scorecard=opt.scorecard,guidance=not opt.no_guidance,minimal=opt.minimal))

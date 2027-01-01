@@ -7,12 +7,12 @@ from .review_session import Workspace, index_source, load, save, canonical
 from . import review_branch
 
 
-def build(w):
+def build(w, *, rework=None, notebook=None):
     from mcp.server.fastmcp import FastMCP
     m=FastMCP("LayoutCraft",log_level="ERROR")
 
     from . import review_tuning, review_intent as intent, review_research as docs, review_spice as spice
-    from . import review_circuit, review_blind, review_preflight, review_guidance
+    from . import review_circuit, review_blind, review_preflight, review_guidance, review_decision
     guided=review_guidance.enabled(w)
     if guided and "module_guides" in w.manifest:
         from .project import digest
@@ -31,10 +31,26 @@ def build(w):
     from . import review_choices
     trade=phase6 and review_circuit.trade.enabled(w)
     phase5=bool(w is not None and w.manifest.get("engineering"))
+    minimal=bool(w is not None and w.manifest.get("minimal"))
+    from . import review_minimal
+    if minimal and (phase5 or phase6):
+        raise ValueError("Conflicting review modes")
+    basic=bool(w is not None and w.manifest.get("basic_tools"))
+    if basic and (minimal or phase5 or phase6):
+        raise ValueError("Conflicting review modes")
     tuning=bool(w is not None and w.manifest.get("tuning"))
     def tool(fn):
+        if minimal or basic:
+            if fn.__name__ not in (review_minimal.TOOLS if minimal else review_minimal.BASE):return fn
+            if fn.__name__=="simulate":
+                fn.__doc__=fn.__doc__.replace("Omit probes to replay the brief.",
+                    "Omit probes to replay your last successful port test." if minimal else "Specify probes.")
+            if fn.__name__=="simulators":
+                fn.__doc__=fn.__doc__.split(" Use before")[0]
+            if minimal and fn.__name__=="compare":
+                fn.__doc__+=" Replays the last successful user-specified port probes across two strict PASS boards."
         if not phase6 and fn.__name__ in review_circuit.TOOLS:return fn
-        if not phase5 and fn.__name__ in intent.EXTRA:return fn
+        if not (phase5 or minimal or basic) and fn.__name__ in intent.EXTRA:return fn
         if tuning and fn.__name__ not in review_tuning.TOOLS:return fn
         if not tuning and fn.__name__ in ("tuning_view","tune_native"):return fn
         if fn.__name__=="route" and w is not None and w.manifest.get("repair_anchor"):
@@ -68,15 +84,37 @@ def build(w):
             fn.__doc__+=" Review electrical for causal hypotheses, incompatible evidence, effects and misses. Before changing a job you can submit forecast={goal,side_effect,rollback,electrical:{base:strict_PASS_id,effects:[{relation:id,metric:drop_mv|sense_uv|droop_mv|overshoot_mv|pulse_ir_mv,direction:up|down|flat}]}}. assess defaults to this base."
         if guided and fn.__name__ in ("place","move_group","route","resume","rearrange"):
             fn.__doc__+=" Optional forecast.electrical as described in assess (per experiment for rearrange)."
+        if fn.__name__=="place":
+            fn.__doc__+=" Optional proposal.protect={top_only:[net],path_limits:[{net,source:'U1.1',sink:'X1.2',max_mm:6.5,reason:'...'}]}. Strict, inherited. Length requires a top-pad centreline witness for every physical pair. Missing witnesses cannot pass."
+        if fn.__name__=="evidence":
+            fn.__doc__+=" Topic 'joint' gives candidate conflicts, coverage bounds and chosen geometry signatures."
+        if fn.__name__ in ("route","resume"):
+            fn.__doc__+=" Optional copper={edit:{net:[{replace?:bool,remove_tracks?:[i],remove_vias?:[j],tracks?:[[layer,width_mm,[x,y],[x,y],...]],vias?:[[x,y]]},...]},auto:[net,...]}. Points in mm, layers 0 front / 1 back. Supply whole net or patch inspect_layout(net) zero-based tracks_nm/vias_nm on resume. No release needed. 1..4 ordered alternatives per net. auto adds native alternatives. Jointly solve up to 8 nets. See joint.loss in choices order, then check actual readback. On failure branch again from the parent."
+        if review_decision.focused(w) and fn.__name__=="assess":
+            fn.__doc__="Focused comparison, matched probes, changes, missing goals. full=True for all paths, electrical risks, deltas and predictions. Optional other selects a different strict PASS."
+            if review_decision.challenges(w):
+                fn.__doc__+=" Optional challenge={risk:string, test:string, alternative:string, probes?:as simulate port}. Describe a use failure, discriminating observation and rival design. On a strict PASS set once or revise. Next assessments replay the latest probes on both boards. Does not change original acceptance."
+        if review_decision.focused(w) and fn.__name__=="blind_review":
+            fn.__doc__="Independent review of your chosen PASS. Includes focused assessment if none recorded. Answer every required key in review.responses before deliver."
         @wraps(fn)
         def call(*args,**kwargs):
             w.event(fn.__name__,dict(args=list(args),kwargs=kwargs))
             try:
                 if phase5:intent.before(w,fn.__name__,kwargs)
                 result=fn(*args,**kwargs)
+                if minimal and fn.__name__ in ("route","resume") and result.get("status")=="PASS" and result.get("job"):
+                    result=dict(result,memory=review_minimal.changes(w,result))
                 if phase6:
                     review_circuit.feedback(w,result,fn.__name__)
                 reply=canonical(result)
+                if phase6 and review_decision.focused(w):
+                    try:
+                        short=review_decision.view(w,fn.__name__,result,kwargs.get("full",False))
+                        if short is not result:
+                            reply=canonical(short)
+                            w.event(fn.__name__+"_view",short)
+                    except (ValueError,KeyError,TypeError,AttributeError,IndexError,ArithmeticError,OSError) as err:
+                        w.event("view_fallback",dict(action=fn.__name__,error=type(err).__name__))
             except Exception as exc:
                 with (w.root/"evidence"/"local-errors.txt").open("a") as stream:
                     traceback.print_exc(file=stream)
@@ -146,16 +184,37 @@ def build(w):
     def blind_review(job:int) -> str:
         """One isolated same-model review of an assessed PASS with no history or design rationale.
         Cached per job and input. Revisit dispositions when the assessment changes. Return required IDs for review.responses. A failed review cannot approve."""
+        if review_decision.focused(w) and not any(e["action"]=="assessed" and e["record"]["job"]==job for e in intent.events(w)):
+            if w.checked(job)[1]["status"]!="PASS":
+                raise ValueError("Choose a strict PASS job for independent review")
+            measured=measure(job,0,True)
+            return dict(review_blind.blind(w,job),measured=review_decision.focus_assessment(w,measured))
         return review_blind.blind(w,job)
 
-    @tool
-    def assess(job:int,other:int=0,full:bool=False) -> str:
-        """Measure your predeclared goals and all rule flags. Call on each layout before actual route or changed-layout resume. Call again on resulting board before review and delivery. Optional other for comparison. Null is unknown."""
+    def measure(job,other,full,challenge=None):
         measured=intent.assess(w,job,other)
+        from . import review_decision
+        if review_decision.enabled(w):
+            measured=dict(measured,decision=review_decision.feedback(
+                measured["circuit"].get("impact",[]),intent.frozen(w)["checks"],
+                measured.get("simulation"),measured.get("alternatives")))
+        if review_decision.challenges(w):
+            measured=dict(measured,product_test=review_decision.product_test(w,measured,challenge))
         if guided and not full:
             from . import review_causal
             measured=dict(measured,electrical=review_causal.concise(measured["electrical"]))
         return review_circuit.current.concise(measured) if modern and not full else measured
+
+    if review_decision.challenges(w):
+        @tool
+        def assess(job:int,other:int=0,full:bool=False,challenge:dict|None=None) -> str:
+            """Review a design and optionally test a counterexample."""
+            return measure(job,other,full,challenge)
+    else:
+        @tool
+        def assess(job:int,other:int=0,full:bool=False) -> str:
+            """Measure your predeclared goals and all rule flags. Call on each layout before actual route or changed-layout resume. Call again on resulting board before review and delivery. Optional other for comparison. Null is unknown."""
+            return measure(job,other,full)
 
     @tool
     def schematic() -> str:
@@ -164,7 +223,7 @@ def build(w):
         if phase6:
             from .review_terminals import topology
             result["pin_contacts_and_inferred_roles"]=topology(w.source)
-        if phase5:result["symbol_metadata"]=docs.public_fields(w.source["items"])
+        if phase5 or minimal or basic:result["symbol_metadata"]=docs.public_fields(w.source["items"])
         if guided:result["electrical"]=review_guidance.summary(w)
         if automatic:
             from . import review_module
@@ -188,9 +247,9 @@ def build(w):
 
     @tool
     def route(layout:int,expectation:str,promote:list[str]|None=None,seconds:int=90,
-              launch:int=-1,order:int=0,share:bool=True,attempt:int=0,trial:dict|None=None,forecast:dict|None=None) -> str:
+              launch:int=-1,order:int=0,share:bool=True,attempt:int=0,trial:dict|None=None,forecast:dict|None=None,copper:dict|None=None) -> str:
         """Real search from READY layout. promote is a priority set. seconds 5..200. launch -1 adaptive or single 0..10; order 0..3, share plane access, attempt 0..2. Strict default. ONLY with explicit run authorization, optional trial={reason:string,body_inset_mm:number,clock_vias_per_net:integer}. Inset shrinks the via exclusion rectangle inward on all sides (zero size removes it). Positive clock limit allows signal on both outer layers. Unspecified limits stay strict. Per-call only, independent strict readback always recorded."""
-        return w.route(layout,expectation,promote,seconds,launch,order,share,attempt,trial,forecast=forecast)
+        return w.route(layout,expectation,promote,seconds,launch,order,share,attempt,trial,forecast=forecast,copper=copper)
 
     @tool
     def move_group(base:int,refs:list[str],pivot:str,expectation:str,dx_mm:float=0,dy_mm:float=0,
@@ -200,7 +259,7 @@ def build(w):
 
     @tool
     def path_lengths(job:int,links:list[list[str]]) -> str:
-        """Read physical routes. Each link is [from_ref.pin, to_ref.pin] on a single net. Add sections across components yourself. No stub, barrel or package delay. 1..32 links."""
+        """Read physical routes. Each link is [from_ref.pin, to_ref.pin] on a single net. Check each row. INVALID and UNVERIFIED have no length. Add sections across components yourself. No stub, barrel or package delay. 1..32 links."""
         from .review_paths import measure
         return measure(w,job,links)
 
@@ -228,9 +287,9 @@ def build(w):
 
     @tool
     def resume(job:int,expectation:str,release:list[str]|None=None,layout:int=0,promote:list[str]|None=None,
-               seconds:int=90,attempt:int=0,trial:dict|None=None,preview:bool=False,negotiate:bool=False,reuse_planes:list[str]|None=None,forecast:dict|None=None) -> str:
+               seconds:int=90,attempt:int=0,trial:dict|None=None,preview:bool=False,negotiate:bool=False,reuse_planes:list[str]|None=None,forecast:dict|None=None,copper:dict|None=None) -> str:
         """Continue partial_map or verified copper. release lists completed nets to rip up. layout is an optional READY layout for changed poses only. preview=true shows affected nets without routing. Moved pads, clearance hits, differential channels and local pour nets can widen release. Other traces/vias frozen. promote=[nets in desired priority order within search set], coupled pairs still atomic first. negotiate=true allows bounded exchanges only among unfrozen nets on dense boards, reverting failed trials, and bounded same-net paths to existing plane contacts. seconds 5..200, attempt 0..2. reuse_planes optionally lists plane nets in the search set for reusing intact pad-to-via branches from the nearest sealed direct ancestor with the same contract (starting with job). No plane net counts as complete until all pads succeed. If no usable branches, normal plane search applies. Repeat any authorized trial explicitly. Compare gains and losses."""
-        return w.resume(job,expectation,release,layout,promote,seconds,attempt,trial,preview,negotiate,reuse_planes,forecast=forecast)
+        return w.resume(job,expectation,release,layout,promote,seconds,attempt,trial,preview,negotiate,reuse_planes,forecast=forecast,copper=copper)
 
     @tool
     def inspect_layout(job:int,net:str="",refs:list[str]|None=None,pad:str="",zoom:int=1,layer:int=0) -> str:
@@ -248,6 +307,7 @@ def build(w):
     @tool
     def compare(first:int,second:int) -> str:
         """Compare two of your jobs. Actual placement, constraints, failures, and when available measured net changes."""
+        if minimal:return review_minimal.compare(w,first,second)
         result=w.compare(first,second)
         if trade:result["tradeoffs"]=review_choices.pair(w,first,second)
         return result
@@ -275,13 +335,51 @@ def build(w):
             rows.append([r["job"],load(path.parent/"request.json")["parent"],r["layout"],r["status"],r.get("diagnostic",{}).get("net")])
         return dict(columns="job,parent,layout,status,failed_net",rows=rows,seconds_left=w.remaining(),
                     **({"saved":(explore.incumbent(w) or {}).get("job")} if active else {}),
-                    **({"candidates":review_choices.inventory(w)} if trade else {}))
+                    **({"candidates":review_choices.inventory(w)} if trade or minimal else {}))
 
     @tool
     def deliver(job:int,review:str) -> str:
         """Seal your chosen PASS or authorized CONDITIONAL route after actual copper inspection and review. State deviations, why it was kept and remaining uncertainties. This is final."""
         return w.deliver(job,review)
 
+    if rework is not None:
+        if rework.w is not w or tuning:
+            raise ValueError("wrong rework workspace")
+
+        @tool
+        def repair_incremental(policy:dict,nets:list[str]|None=None,seconds:int=180) -> str:
+            """Append routes to the sealed head. Empty nets discovers open signals. Pass the
+            approved policy including protected net names, exact_pours, top_only, no_via_bodies
+            (ref and size_mm), mask_windows and min_width in mm. Defaults lock zone fills and
+            use project width. PARTIAL advances to verified progress, check pending and excluded.
+            path_limits specify net, source, sink and max_mm. REVIEW_REQUIRED stores a separate
+            candidate without advancing head. NO_PROGRESS does not prove infeasibility."""
+            return rework.repair_incremental(policy,nets or [],seconds)
+
+        @tool
+        def repair_signal(net:str,protect:list[str],seconds:int=90) -> str:
+            """Route one empty signal from the current sealed two-layer checkpoint.
+            Preserve all physical terminal connections plus exact filled polygons for
+            the named connected pours. Advance head only on accepted, verified repair."""
+            return rework.repair_signal(net,protect,seconds)
+
+        @tool
+        def checkpoint(action:str="list",i:int=-1,base:int=-1,name:str="",reason:str="",net:str="") -> str:
+            """list versions. inspect i (optional net) reads real terminal groups. compare i to base (default 0=start).
+            select i changes the next comparison parent only. restore i copies the sealed board and project with
+            verified hashes to out/NAME.kicad_pcb and selects it. Give a new name without extension. Both actions need
+            reason. ID -1 = head. A restore is a new branch, use the returned path for your next edit."""
+            return rework.use(action,i,base,name,reason,net)
+
+        if notebook is not None:
+            @m.tool(structured_output=False)
+            def eda(program:str,engine:str="kicad",timeout:int=90,base:int=-1) -> str:
+                """Offline Python (pcbnew on kicad; numpy/scipy/shapely on scientific). Each call starts fresh at cad/.
+                Read start.kicad_pcb, start.kicad_pro, sch/, netlist.json, feedback/. Write only out/. Env KICAD_CLI,
+                JAVA, JAR, KPY. Timeout <=300. Each changed board saved at end of call gets automatic refill and diff.
+                Set base to the checkpoint you edited (-1=head). For siblings select the next parent via checkpoint.
+                fixed/broken=whole nets. merged/split=sample pad pairs on partial nets. Width units um. No signoff."""
+                return canonical(rework.execute(notebook,program,engine,timeout,base))
     return m
 
 
@@ -289,4 +387,10 @@ if __name__=="__main__":
     w=Workspace(sys.argv[1])
     if not (w.root/"start.json").exists():
         save(w.root/"start.json",{"time":time.time()})
-    build(w).run(transport="stdio")
+    if sys.argv[2:]==["--rework"]:
+        from .review_rework import Rework
+        if not (w.root/"cad"/"out").is_dir() or not (w.root/"cad"/"start.kicad_pcb").is_file():
+            raise ValueError("Rework needs an existing sealed CAD workspace")
+        build(w,rework=Rework(w)).run(transport="stdio")
+    else:
+        build(w).run(transport="stdio")

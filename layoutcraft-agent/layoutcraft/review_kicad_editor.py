@@ -122,3 +122,4 @@ def update(file):
 
 if __name__=="__main__":
     print(json.dumps(update(Path(sys.argv[1])),ensure_ascii=False))
+

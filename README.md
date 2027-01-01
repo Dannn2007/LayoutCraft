@@ -1,10 +1,23 @@
 # LayoutCraft
 
-**面向大语言模型的 KiCad PCB 布局布线框架**　·　第八阶段评测所用的 Agent 版本
+**面向大语言模型的 KiCad PCB 布局布线框架**　·　R71 研究版
 
-从已验收的原理图开始，模型可以提出机电方案、摆放器件，在布线受阻后重排功能组，并从已有铜线继续工作。每次尝试保留独立快照，便于比较和回退。
+从一张已验收的原理图开始，模型直接编辑 KiCad 工程。它可以试摆第二套核心布局，在不同方案间借鉴局部设计，也可以发现调整损害了另一模块，恢复到更合适的版本。框架保留每次选择的依据，布线内核在独立副本上求解。
 
-[快速运行](#本地运行) · [工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [布线算法研究](research/joint-routing-loss/) · [TPS63070 看图复盘](docs/tps63070-review/)
+[快速运行](#本地运行) · [R71 设计与选稿](layoutcraft-agent/P8-decision.md) · [联合重布](layoutcraft-agent/layoutcraft/unified/resistive/eco/) · [历史工程模式](docs/engineering.md) · [扩展模块](layoutcraft-agent/module-guides/README.md) · [续布与调长](docs/review.md) · [STM32 USB 实例](docs/stm32-usb.md) · [布线算法研究](research/joint-routing-loss/) · [TPS63070 看图复盘](docs/tps63070-review/)
+
+## R71 如何处理一次返工
+
+电机驱动器旁边增加两个功率地过孔，可能改善回流，也可能挤窄相线铜皮。设计者需要同时看这两条路径，判断具体工况下哪一项更重要。
+
+| 环节 | 模型做什么 | 程序负责什么 |
+| --- | --- | --- |
+| 读图 | 说明器件、接口各针和不同电容服务的对象 | 核对原理图端点、多焊盘和遗漏的返回段 |
+| 重排 | 改变核心器件关系，比较其他功能为此付出的代价 | 保存各稿，区分真实重排与单纯改线 |
+| 布线 | 自定保护对象，可按实板提出局部几何走法 | 提供 FreeRouting 初布、自研增量补线和受约束的双层联合重布 |
+| 选稿 | 先看整板找反例，再决定保留、试做、恢复或暂停 | 将历史疑点与本次变化分开，缺证时集中补答，恢复前后核实版本 |
+
+[查看设计流程、可用命令和验证范围](layoutcraft-agent/P8-decision.md) · [查看固定布局对照的结果与局限](layoutcraft-agent/P8-decision.md#已验证到哪一步)
 
 ## 同一张原理图，排针为什么摆在这里？
 
@@ -16,7 +29,7 @@
 
 研究目录提供 [C++ 三网示例](research/joint-routing-loss/native/README.md)、[Python 穷举验证](research/joint-routing-loss/README.md)、[数学推导](research/joint-routing-loss/theory.md)和[实验结果与限制](research/joint-routing-loss/results.md)。这个原型独立运行，现有 Agent 的默认布线流程保持不变。
 
-## 第八阶段工程评审
+## 早期工程模式与模块指导
 
 - **先判断电路需要保护什么**。模型按功能分组，记录关键引脚、供电和回流路径。遇到陌生芯片时，可以用 [模块分析 Skill](layoutcraft-agent/.agents/skills/layoutcraft-module/SKILL.md) 查阅原厂资料，把依据和设计注意事项留在本次工程中。
 - **改动前预测，改动后复量**。模型可以跨模块调整器件，比较候选的供电压降、采样干扰风险、端子进线空间与原有设计目标。发现副作用时，可以沿用先前的合格版本。
@@ -65,18 +78,17 @@ python3 -B -m unittest discover -v
 
 如果 KiCad 位于非默认目录，请按实际安装设置 `KICAD_CLI`、`KICAD_PYTHON` 和 `KICAD_FOOTPRINT_DIR`。默认路径见 [project.py](layoutcraft-agent/layoutcraft/project.py)。
 
-### 评审驱动的整板设计
+### 原生 KiCad 整板设计
 
-[review_run](layoutcraft-agent/layoutcraft/review_run.py) 通过 Claude Code 和 MCP 运行配置好的 DeepSeek 模型。下方的 design 命令保留第一阶段的通用 API 和纯内核路径。
-
-准备独立的单页原理图，确认本机 KiCad 可用且封装能解析。先阅读[配置、权限和数据范围](docs/review.md)，再在 layoutcraft-agent 目录中运行。调用云端模型会发送电路信息并可能计费。
+默认入口需要 macOS、KiCad 10、Claude Code 和已配置的 DeepSeek 服务。开始前阅读[设计材料与模型配置](layoutcraft-agent/P8-decision.md#运行前)。模型会接收工程内容，调用可能产生费用。请使用获准的原理图和全新输出目录。
 
 ```sh
 export BOARD="/path/to/your-board.kicad_sch"
-python3 -B -m layoutcraft.review_run "$BOARD" "$HOME/LayoutCraft-runs/engineering-01" --engineering --compact --seconds 1200
+python3 -B -m layoutcraft.review_run "$BOARD" "$HOME/LayoutCraft-runs/project-01" \
+  --objective "填写实际工况、机械边界和硬性要求"
 ```
 
-先读[工程模式指南](docs/engineering.md)，了解评分模板、复审和回退。检查输出目录中的 `selection.json`、`delivery/` 和已选作业的验证报告。只有模型实际选版后才有交付文件。需要跨会话续布或原生调长时，请从[基础评审模式](docs/review.md)开始。
+检查输出中的 `input.kicad_pcb`、`project.json` 和 `end.json`。有工作稿不保证设计者成功选稿，也不代表整板可以生产。使用旧版 MCP 的 [工程模式](docs/engineering.md) 或 [续布与调长](docs/review.md) 时，命令需显式带 `--legacy`。
 
 ### 通用 API 单模型设计
 
@@ -113,8 +125,8 @@ python3 -B -m layoutcraft design "$BOARD" \
 
 ## 发布范围与验证边界
 
-本次发布包含第八阶段评测所用的 r49 工程评审功能、模块 Skill、PCB 规则库、224 项测试和此前的匿名案例摘要。原始板文件、模型会话、运行目录、凭证和依赖本地板卡的回放测试留在本地。请勿提交运行目录或模型配置。
+本次公开 R71 框架源码、自研布线内核、配套规则和可独立运行的离线测试。测试板工程、模型会话、运行目录、私有工艺文件、凭证和第三方可执行程序均不随包提供。内核文档中的实验路径代表调用者自己的输入。
 
-测试覆盖多焊盘引脚、真实铜线连接、端子朝向、版本校验、返工副作用、评分证据和调长权限等。测试不调用云端模型，缺少 ngspice 时会跳过相应仿真测试。测试通过不能证明模型能稳定交付，也不能代替电气、机械与装配实测。原生调长适配器依赖 macOS 图形会话与 KiCad 10，详见[使用边界](docs/review.md)。
+公开包在本地通过 347 项离线测试。R71 的整板模型运行尚未完成，当前没有选稿成功率、Token 降幅或稳定交付的验证结果。历史固定布局实验与本版从原理图开始的任务范围不同。电气估算仍需结合实物、热和动态测试复核。
 
 [第一阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/6d0369137cad0cc1aac43ed480488b29a3ebdea4) · [第四阶段快照](https://github.com/Dannn2007/LayoutCraft/tree/5f7025821c9e58d33d4ae68901d20f4a62be16a3)

@@ -477,6 +477,9 @@ def feedback(w,result,action):
                     else:row["side_effects"]["dc"]=current.highlights(report["sheet_delta"])
             if explore.enabled(w):
                 row["exploration"]=explore.feedback(w,job,brief,report)
+            from . import review_decision
+            if review_decision.enabled(w) and report["metric"]=="copper_mm":
+                row["decision"]=review_decision.feedback(report.get("impact",[]),brief["checks"])
         except Exception as error:
             # A successfully created job must stay accessible on a failed readback.
             row["side_effects"]=dict(status="UNVERIFIED",error=type(error).__name__,

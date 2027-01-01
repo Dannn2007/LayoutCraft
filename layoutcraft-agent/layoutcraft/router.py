@@ -221,7 +221,7 @@ def search(space,tree,goals,deadline,allow_via=True,attempt=0,escape=False):
     In plane escape mode the first reachable drillable point is the destination.
     """
     nodes={n[:2] for n in goals}
-    estimate={}
+    estimate={} 
     def h(a):
         if escape:return 0
         xy=a[:2]

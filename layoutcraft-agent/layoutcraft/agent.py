@@ -17,6 +17,55 @@ def issue_ticket(d,plan,candidate):
                    "circuits":d.get("circuit_policy"),"intent":d.get("intent"),"priority":d.get("route_first"),"context":d["context"],"rules":signature(d),"router":d["router"],"plan":plan,"candidate":candidate})
 
 class Agent:
+    @staticmethod
+    def route_two_layer(pcb, out, electrical, seed=20261231, seconds=45, topology="joint"):
+        """Native joint topology search on the uniform, zone-free two-layer profile."""
+        from .unified.twolayer import route_board
+        return route_board(pcb, out, electrical, seed, seconds, topology)
+
+    @staticmethod
+    def repair_incremental(pcb, out, policy=None, nets=(), seconds=300, strategy="joint"):
+        """Repair disconnected signal components without removing existing copper."""
+        from .incremental_route import Incremental
+        return Incremental(pcb, out, {} if policy is None else policy, nets, seconds, strategy).run()
+
+    @staticmethod
+    def repair_signal(pcb, out, net, protect=(), seconds=300, engine="native", planner="local"):
+        """Route a signal without placement or changing any other net's fixed copper."""
+        from .guarded_route import Session
+        from .models import http_call
+        if planner not in ("local", "deepseek-flash") or (engine != "native" and planner != "local"):
+            raise ValueError("Unsupported planner/engine combination")
+        root = Path(out).resolve()
+
+        def advise(state, timeout):
+            # No file access, history from other tasks, drawing primitives or rule overrides.
+            prompt = ("You are the routing planner for a single unconnected signal on a frozen "
+                      "two-sided board. Select one maze routing action for this round. Preserve "
+                      "all previous connections and protected pours. Choose a terminal as tree "
+                      "root (zero-based index), a via penalty in mm, first width by zero-based "
+                      "index, and extra margin around learned copper paths in mm. The kernel "
+                      "tries remaining legal widths when unreachable. Avoid repeating failed "
+                      "strategies. Output just JSON with root, via (2, 3, 5 or 8), width, "
+                      "margin (0, 0.05, 0.1 or 0.15) and reason (one short sentence).")
+            config = dict(base_url="https://api.deepseek.com",model="deepseek-flash",
+                          key=os.environ["DEEPSEEK_API_KEY"])
+            action, tokens = http_call(config, prompt, state, timeout)
+            if (not isinstance(action, dict) or type(action.get("root")) is not int
+                    or not 0 <= action["root"] < state["pins"]
+                    or type(action.get("width")) is not int
+                    or not 0 <= action["width"] < len(state["widths"])
+                    or action.get("via") not in (2,3,5,8)
+                    or type(action.get("margin")) not in (int,float)
+                    or action["margin"] not in (0,.05,.1,.15)):
+                raise ValueError("Invalid model action")
+            return dict(root=action["root"], via=action["via"], width=action["width"],
+                        margin=action["margin"], reason=str(action.get("reason",""))[:300],
+                        tokens=tokens)
+
+        return Session(pcb,root,net,protect,seconds).run(
+            engine, advise if planner=="deepseek-flash" else None)
+
     def __init__(self,opts):
         self.opts=opts
         self.chief=None

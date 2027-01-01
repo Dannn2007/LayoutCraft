@@ -224,3 +224,4 @@ def canonical_copper(wire,locked):
             out.extend(changed[g])
             changed[g]=[]
     return dict(wire,tracks=out),receipt
+

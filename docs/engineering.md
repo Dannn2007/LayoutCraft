@@ -1,5 +1,7 @@
 # 从原理图开始一次工程评审
 
+> 本页记录旧版 MCP 入口，需使用 `--legacy`。当前默认流程见 [R71 原生工程指南](../layoutcraft-agent/P8-decision.md)。
+
 [返回首页](../README.md) · [运行环境和凭证](review.md) · [陌生模块与电气预测](../layoutcraft-agent/P7-guidance.md)
 
 工程模式让模型负责机电方案、布局、布线策略与选版。程序保存设计目标，测量实际铜线，在每次修改后提供可比较的证据。如果一次返工缩短了供电路径，却让采样回流与负载电流共用更多铜线，模型能看到两项变化，再决定是否保留这版。
@@ -18,7 +20,7 @@ python3 -B -m layoutcraft.review_score --template converter --out "$WORK/goals.j
 模板有 `general`、`motor`、`converter` 和 `tec` 四种。上例用于电源变换器。先查看目标文件，按项目核实工况、限值与硬性要求，保存后再开始设计。命令会保护已有目标文件。每次运行请选择新的输出目录。
 
 ```sh
-python3 -B -m layoutcraft.review_run "$BOARD" "$WORK/power-01" \
+python3 -B -m layoutcraft.review_run --legacy "$BOARD" "$WORK/power-01" \
   --engineering --compact --scorecard "$WORK/goals.json" --seconds 1200
 ```
 

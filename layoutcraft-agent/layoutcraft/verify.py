@@ -149,6 +149,13 @@ def verify(sch, pcb, design, candidate, copper, out, domain=Path(".")):
                 unconnected=len(report["unconnected_items"]),parity=len(report["schematic_parity"]),
                 board_sha256=sha(pcb),schematic_sha256=sha(sch),readback_hash=digest(readback),
                 layers=readback["layers"],zones=readback["zones"],level="V3",kicad=report.get("kicad_version"),coverage="KiCad DRC, netlist, objects, coordinates, mechanical contract and active LayoutCraft rules")
+    if "protect" in design:
+        from .review_copper import audit
+        pads=[(r+"."+pin,n,(x,y)) for r,it in readback["items"].items() for pin,n,x,y in it["pads"]]
+        result["protection"]=audit(design["protect"],pads,readback)
+        if not result["protection"]["passed"]:
+            faults.extend("protect:"+reason for reason in result["protection"]["failures"])
+            result["status"]="FAIL"
     if access:result["mating"]=access
     if "circuit_policy" in design and result["status"]=="PASS":
         from .circuits import readback as circuit_readback

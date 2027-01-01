@@ -12,7 +12,7 @@ def state_key(w,folder,result):
         return None
     design=load(w.folder(result["layout"])/"design.json")
     geometry=load(folder/result["variant"]/"readback.json")
-    return digest([geometry,design["c"],result.get("trial")])
+    return digest([geometry,design["c"],design.get("protect"),result.get("trial")])
 
 
 def duplicate(w,folder,result):

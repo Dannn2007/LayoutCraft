@@ -76,6 +76,8 @@ def port_change(sim):
         summary=dict(port=row["port"],delta_droop_mv=[min(vals),max(vals)],
                      delta_overshoot_mv=[min(v["overshoot_mv"] for v in cases),max(v["overshoot_mv"] for v in cases)])
         if "contacts" in row:summary["contacts"]=row["contacts"]
+        for key in ("condition","copper_delta"):
+            if key in row:summary[key]=row[key]
         if "delta_abs_ground_ir_uv" in row:summary["delta_abs_ground_ir_uv"]=row["delta_abs_ground_ir_uv"]
         rows.append(summary)
     if not rows:return dict(status="UNVERIFIED")

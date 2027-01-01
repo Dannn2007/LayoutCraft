@@ -33,6 +33,9 @@ def packet(w,data):
         text=" ".join(t["text"] for t in raw["excerpts"] if t["page"]==c["page"])
         pages.append(dict(ref=c["ref"],page=c["page"],text=text[:1100]))
     budgets={}
+    from . import review_decision
+    if review_decision.enabled(w):
+        budgets["declared_operating_probes"]=review_decision.operating_cases(data)
     if trade.enabled(w):
         budgets["dc_budgets"]=[{k:v for k,v in r.get("dc_budget",{}).items() if k!="why"}
                                for r in graph["relations"].values()]
@@ -108,7 +111,7 @@ def _review(w,facts,start):
 
 
 def propose(w,data):
-    from . import review_impact
+    from . import review_impact,review_decision
     if _path(w).exists():
         item=_read(w)
         if item["draft"]!=data:
@@ -123,6 +126,7 @@ def propose(w,data):
         save(_path(w),item)
         w.event("pre_layout_review",dict(hash=digest(item),status=item["status"]))
     return dict(stage="BEFORE_PLACEMENT",status=item["status"],findings=item["findings"],
+                **({"decision":review_decision.challenge(data)} if review_decision.enabled(w) else {}),
                 **({"impact":review_impact.preflight(w.source,data)} if trade.enabled(w) else {}),
                 review_attempts=[q["status"] for q in item.get("attempts",[])],
                 topology_questions=item["prompts"],limits={x["id"]:x["limit"] for x in data["checks"]},
@@ -182,3 +186,4 @@ def verify(w,data):
     if record["status"]!="REVIEWED" and not choice["unverified"]:
         raise ValueError("Missing independent review cannot be cleared")
     return choice
+

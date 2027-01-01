@@ -59,8 +59,8 @@ def packet(w,job,record):
                 datasheets=excerpts,requirements=goals,prefer_two_layer_compact=bool(w.manifest.get("compact")))
 
 
-def independent_call(w, facts, *, system=SYSTEM, time_limit=42):
-    """Reuse the configured engineering host/model in a new, tool-free process."""
+def independent_call(w, facts, *, system=SYSTEM, time_limit=42, files=None):
+    """Fresh process. Historical experiments stay tool-free. Native B can read a sealed packet."""
     policy=w.manifest["phase6"]
     if policy.get("host")!="claude" or w.manifest.get("offline_only"):
         raise ValueError("Independent review unavailable for this offline workspace")
@@ -68,7 +68,7 @@ def independent_call(w, facts, *, system=SYSTEM, time_limit=42):
     url,model,key=provider()
     if model!=policy["model"] or not key:
         raise ValueError("Design model differs or unavailable")
-    seconds=min(w.remaining()-3,42,time_limit)
+    seconds=min(w.remaining()-3,time_limit,42 if files is None else 180)
     if seconds<5:
         raise ValueError("Insufficient budget for independent review")
     body=canonical(facts)
@@ -77,25 +77,36 @@ def independent_call(w, facts, *, system=SYSTEM, time_limit=42):
     args=[shutil.which("claude"),"--bare","--no-session-persistence","--disable-slash-commands",
           "--setting-sources","","--tools","","--strict-mcp-config","--mcp-config",'{"mcpServers":{}}',
           "--permission-mode","dontAsk","--model",model,"--system-prompt",system,"--output-format","json","-p"]
-    with tempfile.TemporaryDirectory(prefix="lc-blind-") as work:
+    with tempfile.TemporaryDirectory(prefix="lc-blind-",dir="/private/tmp" if files else None) as work:
         env=dict(PATH=os.environ["PATH"],HOME=work,LANG="en_US.UTF-8",ANTHROPIC_BASE_URL=url,
                  ANTHROPIC_API_KEY=key,ANTHROPIC_MODEL=model,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                  CLAUDE_CODE_MAX_OUTPUT_TOKENS="3200",MAX_THINKING_TOKENS="0",
                  CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}',
                  API_TIMEOUT_MS=str(min(30000,int(seconds*900))),CLAUDE_CODE_MAX_RETRIES="0")
+        cwd=work
+        if files is not None:
+            from .review_native_peer import readonly
+            cwd,args=readonly(Path(work),args,files,env)
+            body=canonical(dict(facts,root=str(cwd)))
         try:
-            result=subprocess.run(args,cwd=work,env=env,input=body,capture_output=True,text=True,timeout=seconds)
+            result=subprocess.run(args,cwd=cwd,env=env,input=body,capture_output=True,text=True,timeout=seconds)
         except subprocess.TimeoutExpired:
             raise TimeoutError("Independent Claude review reached its time limit") from None
     if result.returncode or w.remaining()<=0:
         raise RuntimeError("Independent Claude review exited without usable evidence")
-    data=json.loads(result.stdout)
+    if files is not None:
+        from .review_native_peer import receipt
+        data=receipt(result.stdout,cwd,files,model)
+    else:
+        data=json.loads(result.stdout)
     if data.get("is_error") or data.get("type")!="result" or not isinstance(data.get("result"),str):
         raise ValueError("Independent review failed")
     text=data["result"].strip()
     if text.startswith("```json") and text.endswith("```"):
         text=text[7:-3].strip()
-    try:return json.loads(text)
+    try:
+        parsed=json.loads(text)
+        return parsed if files is None else (parsed,data["opened"])
     except json.JSONDecodeError as exc:
         raise InvalidReply("Independent answer was not JSON") from exc
 
